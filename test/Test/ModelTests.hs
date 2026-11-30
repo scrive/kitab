@@ -4,10 +4,12 @@ module Test.ModelTests where
 
 import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as Map
+import Data.Void (Void)
 import Test.Tasty
-import Validation (validationToEither)
+import Validation (Validation (..), validationToEither)
 
 import Core.Graph
+import Core.Model.CIDRSet
 import Core.Model.Reference
 import Core.Model.Service
 import Core.Model.ServiceContext
@@ -24,6 +26,8 @@ test =
         [ testThat "Parallel connections are forbidden" testParallelConnectionsDetection
         , testThat "Self-referential connections are forbidden" testSelfReferentialConnections
         , testThat "Mismatched connections are forbiddden" testMismatchedConnections
+        , testThat "Duplicate service names are forbidden" testDuplicateServices
+        , testThat "Duplicate cidr-set names are forbidden" testDuplicateCidrSets
         ]
     , testGroup
         "Context hierarchies"
@@ -132,3 +136,32 @@ testDuplicateContextHierarchies = do
     "The last declaration of the duplicated name wins"
     (Just ["y", "dup"])
     (Map.lookup "dup" hierarchies)
+
+testDuplicateServices :: TestEff Unit
+testDuplicateServices = do
+  let service = emptyService {serviceName = "pdftools"}
+  case checkDeclaredNames [service, service] ([] :: List (CIDRSet Void)) of
+    Failure errors ->
+      assertEqual
+        "The duplicated name is reported"
+        (NE.singleton (Duplicate (ServiceRef "pdftools")))
+        errors
+    Success _ -> assertFailure "Two services named pdftools were accepted"
+
+testDuplicateCidrSets :: TestEff Unit
+testDuplicateCidrSets = do
+  let cidrSet =
+        CIDRSet
+          { setName = "ntp"
+          , cidrRules = NE.singleton (CidrRuleNode (Right ("10.0.0.0/8", Nothing)) [])
+          , ports = []
+          , context = Nothing
+          , rendererProps = Map.empty
+          }
+  case checkDeclaredNames ([] :: List (Service Void)) [cidrSet, cidrSet] of
+    Failure errors ->
+      assertEqual
+        "The duplicated name is reported"
+        (NE.singleton (Duplicate (CIDRRef (CIDRConnection "ntp"))))
+        errors
+    Success _ -> assertFailure "Two cidr-sets named ntp were accepted"

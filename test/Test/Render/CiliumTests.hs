@@ -12,6 +12,7 @@ import Test.Tasty
 import Test.Tasty.Golden
 import Validation
 
+import CLI.Cmd.Generate (prepareModel)
 import Core.Graph
 import Core.Model.CIDRSet
 import Core.Model.Entity
@@ -42,6 +43,11 @@ test =
         diffCmd
         "test/golden/cidr-network-policy.yaml"
         renderCIDRSetPolicy
+    , goldenVsStringDiff
+        "Absent targets are dropped, cidr routes render as toCIDRSet"
+        diffCmd
+        "test/golden/absent-and-cidr-routes-network-policy.yaml"
+        renderAbsentAndCidrRoutes
     , testThat
         "Resolution rejects undeclared entity targets"
         rejectUndeclaredEntityTarget
@@ -99,9 +105,10 @@ renderService :: IO LazyByteString
 renderService = runTestEff $ do
   let aggregatedInventory = AggregatedInventory mempty mempty
   declarations <- partitionDeclarations <$> assertParseDocument "test/fixtures/multiple-service-definitions.kdl"
-  serviceDefinitions <- traverse (resolveServiceVars aggregatedInventory) declarations.services
+  resolved <- resolveDeclarations aggregatedInventory declarations.services declarations.cidrs
+  let serviceDefinitions = resolved.services
   let entities = declarations.entities
-  cidrDefinitions <- traverse (resolveCIDRVars aggregatedInventory) declarations.cidrs
+  let cidrDefinitions = resolved.cidrs
   let graph = buildGraph serviceDefinitions entities
   let serviceIndex = buildServiceIndex serviceDefinitions
   let entityIndex = buildEntityIndex entities
@@ -113,12 +120,27 @@ renderService = runTestEff $ do
       resolveService serviceIndex entityIndex cidrIndex mediaProxyService
   ((pure . TL.encodeUtf8) . T.fromStrict) . Cilium.renderCilium True $ Cilium.toCiliumPolicy resolvedService
 
+renderAbsentAndCidrRoutes :: IO LazyByteString
+renderAbsentAndCidrRoutes = runTestEff $ do
+  inventory <- onPremisesInventory "prod"
+  declarations <- partitionDeclarations <$> assertParseDocument "test/fixtures/absent-and-cidr-routes.kdl"
+  (model, _warnings) <- prepareModel inventory declarations
+  app <- assertJust "app is kept" $ List.find (\s -> s.serviceName == "app") model.services
+  resolvedService <-
+    assertRight "Service does not resolve" . validationToEither $
+      resolveService model.serviceIndex model.entityIndex model.cidrIndex app
+  Cilium.toCiliumPolicy resolvedService
+    & Cilium.renderCilium True
+    & T.fromStrict
+    & TL.encodeUtf8
+    & pure
+
 renderCIDRSetPolicy :: IO LazyByteString
 renderCIDRSetPolicy = runTestEff $ do
   let mysqlFqdn =
         InventoryVariable
           { name = "mysql-cluster-cidr"
-          , value = "10.147.128.0/24"
+          , value = Just "10.147.128.0/24"
           , description = Just "MySQL"
           }
   let aggregatedInventory =
@@ -127,9 +149,10 @@ renderCIDRSetPolicy = runTestEff $ do
           , aggregatedVars = Map.fromList [("mysql-cluster-cidr", mysqlFqdn)]
           }
   declarations <- partitionDeclarations <$> assertParseDocument "test/fixtures/cidrset.kdl"
-  serviceDefinitions <- traverse (resolveServiceVars aggregatedInventory) declarations.services
+  resolved <- resolveDeclarations aggregatedInventory declarations.services declarations.cidrs
+  let serviceDefinitions = resolved.services
   let entities = declarations.entities
-  cidrDefinitions <- traverse (resolveCIDRVars aggregatedInventory) declarations.cidrs
+  let cidrDefinitions = resolved.cidrs
   let graph = buildGraph serviceDefinitions entities
   let serviceIndex = buildServiceIndex serviceDefinitions
   let entityIndex = buildEntityIndex entities
@@ -146,6 +169,7 @@ resolveConnectionPorts targetPorts callerPorts = do
   let targetInfo =
         ServiceInfo
           { serviceFqdn = Nothing
+          , serviceCidrs = []
           , serviceContext = Just "ctx"
           , servicePorts = targetPorts
           , rendererProps = Map.empty
@@ -260,10 +284,10 @@ sameContextEgressOpensAllPorts = do
   let connection =
         ResolvedConnection
           { connectionTarget = "target"
-          , connectionRoute = SameContext
+          , connectionRoutes = pure SameContext
           , connectionPorts = Set.singleton (PortNode 5432 "TCP")
           }
-  let rule = Cilium.serviceEgressRule connection
+  let rule = Cilium.serviceEgressRule connection SameContext
   assertEqual
     "Same-context egress targets the app endpoint"
     (Just [EndpointSelector (Map.singleton "app" "target")])
@@ -278,10 +302,10 @@ viaFqdnEgressRestrictsPorts = do
   let connection =
         ResolvedConnection
           { connectionTarget = "target"
-          , connectionRoute = ViaFqdn "target.example.com"
+          , connectionRoutes = pure (ViaFqdn "target.example.com")
           , connectionPorts = Set.singleton (PortNode 5432 "TCP")
           }
-  let rule = Cilium.serviceEgressRule connection
+  let rule = Cilium.serviceEgressRule connection (ViaFqdn "target.example.com")
   assertBool
     "Fqdn egress restricts to the declared ports"
     (isJust rule.toPorts)

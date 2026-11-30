@@ -2,6 +2,7 @@ module Render.Cilium.Types.CIDRRule
   ( CIDR (..)
   , CIDRRule (..)
   , fromCidrRuleNode
+  , toCIDR
   , prettyCIDR
   , prettyCIDRRule
   ) where
@@ -34,9 +35,12 @@ fromCidrRuleNode CidrRuleNode {cidr, excepts} =
     { cidr = toCIDR cidr
     , except = fmap toCIDR excepts
     }
-  where
-    toCIDR (Right (addr, label)) = CIDR addr label
-    toCIDR (Left v) = absurd v
+
+-- | Convert a fully-resolved cidr entry (no variable remains) to a CIDR
+toCIDR :: CidrEntry Void -> CIDR
+toCIDR = \case
+  Right (addr, label) -> CIDR addr label
+  Left v -> absurd v
 
 prettyCIDR :: CIDR -> Doc ann
 prettyCIDR CIDR {cidrAddress, cidrLabel} =

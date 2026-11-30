@@ -1,0 +1,62 @@
+version 1
+
+context "k8s"
+context "observability"
+
+service "app" {
+	in-context "k8s"
+
+	depends-on "guardtime" {
+		port 8080
+		via "https"
+	}
+
+	depends-on "gateway" {
+		via "https"
+	}
+
+	depends-on "tracing" {
+		via "https"
+	}
+
+	connect "ntp"
+	connect "postgresql"
+}
+
+// Reached through its fqdn or its cidr, depending on the inventory
+service "guardtime" {
+	fqdn (var)"guardtime-fqdn"
+	cidr (var)"guardtime-cidr"
+	port 8080
+	port 8081
+}
+
+// Reached through both its fqdn and its cidr
+service "gateway" {
+	fqdn "gateway.example.com"
+	cidr "192.0.2.10/32" "Gateway LB"
+}
+
+// Its context does not keep it when its fqdn is absent
+service "tracing" {
+	in-context "observability"
+	fqdn (var)"tracing-fqdn"
+	port 4317
+}
+
+cidr-set "ntp" {
+	cidr-rule {
+		cidr (var)"ntp-cidr"
+	}
+	port 123 "UDP"
+}
+
+cidr-set "postgresql" {
+	cidr-rule {
+		cidr (var)"pg-cidr"
+	}
+	cidr-rule {
+		cidr (var)"pg-integrations-cidr"
+	}
+	port 5432
+}

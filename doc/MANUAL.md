@@ -1,4 +1,4 @@
-<!-- scripths: 0.5.2.0 -->
+<!-- scripths: 0.5.5.0 -->
 
 ## NAME
 
@@ -167,6 +167,7 @@ A service node in your infrastructure.
 
 This node can contain the following children
 * [`fqdn`](#fqdn);
+* [`cidr`](#service-cidr), zero or more times;
 * [`port`](#port);
 * [`context`](#context);
 * [`depends-on`](#depends-on);
@@ -213,6 +214,29 @@ It has no child nodes.
 ```kdl
 service "opensearch" {
   fqdn "opensearch.internal.network"
+}
+```
+
+### <a name="service-cidr"></a> `cidr` (in a `service`)
+
+An address of a service, in [CIDR] notation. Use it for a service that has no DNS name.
+In Cilium policies, a connection to this service gets a `toCIDRSet` rule, with the same ports as an [`fqdn`](#fqdn) rule.
+If the service also has an `fqdn`, the connection gets both rules.
+
+The syntax is the same as the [`cidr`](#cidr) node of a `cidr-rule`: a literal value takes a label as its second argument, and a `(var)` value uses the description of the variable.
+
+#### Example
+
+```kdl
+service "guardtime" {
+  fqdn (var)"guardtime-fqdn"
+  cidr (var)"guardtime-cidr"
+  port 8080
+  port 8081
+}
+
+service "gateway" {
+  cidr "192.0.2.10/32" "Gateway load balancer"
 }
 ```
 
@@ -529,6 +553,29 @@ When using the Cilium renderer, this gives us:
     - ports:
         - port: "3306"
           protocol: TCP
+```
+
+### Absent values
+
+A variable can have the value `#null`. This means that the thing it describes does not exist in the selected cloud, region or environment.
+A variable that is not declared in any selected inventory is still an error (KITAB-523).
+A more specific inventory can replace an absent value with a real value, and the reverse.
+
+When a variable is absent:
+
+* A `service` whose `fqdn` and `cidr` variables are all absent, with no literal `fqdn` or `cidr`, is removed, even if it has an `in-context`.
+  Each `depends-on` towards it is removed too.
+* A `cidr-rule` whose `cidr` is absent is removed, and so is an absent `except`.
+  A `cidr-set` with no rule left is removed, together with each `connect` towards it.
+* Each removal is printed as a warning, unless `--quiet` is given.
+
+```kdl
+inventory cloud=on-premises env=prod {
+	var "tracing-ingest-fqdn" {
+		value #null
+		description "No tracing ingest in this cloud"
+	}
+}
 ```
 
 ## ENVIRONMENT VARIABLES

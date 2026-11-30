@@ -21,6 +21,9 @@ data ValidationError
     Parallel Reference Reference (List ConnectionType)
   | -- | A service declares a connection to itself.
     SelfReferential Reference
+  | -- | Two declarations share the same name. The last one would silently
+    -- replace the others.
+    Duplicate Reference
   deriving stock (Eq, Ord, Show)
 
 checkGraph
@@ -89,3 +92,15 @@ checkMismatched graph =
         , let edgeDS = (destination, source, labelDS)
         ]
   in for_ faultyPairs (failure . Mismatched)
+
+-- | Every name declared more than once.
+checkDuplicates
+  :: List Reference
+  -> Validation (NonEmpty ValidationError) Unit
+checkDuplicates references =
+  references
+    & map (\reference -> (reference, 1 :: Int))
+    & Map.fromListWith (+)
+    & Map.filter (> 1)
+    & Map.keys
+    & traverse_ (failure . Duplicate)

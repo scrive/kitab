@@ -13,7 +13,7 @@ module Render.Cilium.Resolved
   , resolveService
   ) where
 
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -27,21 +27,24 @@ import Core.Model.EntityName
 import Core.Model.PortNode
 import Core.Model.Service
 import Core.Model.ServiceName
+import Render.Cilium.Types.CIDRRule (CIDR, toCIDR)
 
 -- | How a service reaches a connection target in a Cilium policy.
 --
 -- A target that is neither in the same context nor exposed through an fqdn
--- has no 'Route': 'resolveService' rejects it, because an egress rule with
--- no destination would allow its ports towards /all/ destinations.
+-- or cidrs has no 'Route': 'resolveService' rejects it, because an egress
+-- rule with no destination would allow its ports towards /all/ destinations.
 data Route
   = SameContext
   | ViaFqdn Text
+  | ViaCidrs (NonEmpty CIDR)
   deriving stock (Eq, Show)
 
 -- | A connection whose target has been proven declared and reachable.
 data ResolvedConnection = ResolvedConnection
   { connectionTarget :: ServiceName
-  , connectionRoute :: Route
+  , connectionRoutes :: NonEmpty Route
+  -- ^ One egress rule is rendered per route
   , connectionPorts :: Set PortNode
   -- ^ Already picked per the port selection rules of 'pickServicePorts'
   }
@@ -105,11 +108,11 @@ resolveService serviceIndex entityIndex cidrIndex service =
         Just serviceInfo ->
           case routeTo service.serviceInfo.serviceContext serviceInfo of
             Nothing -> failure $ UnreachableService source connectionWith
-            Just route ->
+            Just routes ->
               Success
                 ResolvedConnection
                   { connectionTarget = connectionWith
-                  , connectionRoute = route
+                  , connectionRoutes = routes
                   , connectionPorts = pickServicePorts serviceInfo connectionPorts
                   }
 
@@ -132,14 +135,19 @@ resolveService serviceIndex entityIndex cidrIndex service =
 -- Context nesting ('Core.Model.ServiceContext.subContexts') is a PlantUML
 -- grouping concern and is deliberately invisible here — a parent and a nested
 -- sub-context are distinct clusters, so a cross-context target still needs an
--- fqdn.
-routeTo :: Maybe ContextName -> ServiceInfo Void -> Maybe Route
-routeTo mContext ServiceInfo {serviceContext, serviceFqdn}
+-- fqdn or cidrs.
+--
+-- Outside of the same context, a target with both an fqdn and cidrs gets
+-- both routes.
+routeTo :: Maybe ContextName -> ServiceInfo Void -> Maybe (NonEmpty Route)
+routeTo mContext ServiceInfo {serviceContext, serviceFqdn, serviceCidrs}
   | isJust serviceContext
   , serviceContext == mContext =
-      Just SameContext
-  | Just (Right hostname) <- serviceFqdn = Just (ViaFqdn hostname)
-  | otherwise = Nothing
+      Just (pure SameContext)
+  | otherwise =
+      nonEmpty $
+        (serviceFqdn & maybeToList & rights & map ViaFqdn)
+          <> (serviceCidrs & map toCIDR & nonEmpty & maybeToList & map ViaCidrs)
 
 -- | Select which ports to use for a target:
 -- 1. If no ports are specified by the caller, use the ones opened by the target

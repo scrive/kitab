@@ -1,6 +1,7 @@
 module Core.Graph
   ( PreparedModel (..)
   , buildPreparedModel
+  , checkDeclaredNames
   , buildGraph
   , buildServiceIndex
   , buildEntityIndex
@@ -56,6 +57,20 @@ buildPreparedModel services entities cidrs contexts = do
           , cidrIndex = buildCidrIndex cidrs
           , contexts
           }
+
+-- | Reject services and cidr-sets that share a name.
+--
+-- Run it on the declarations, before inventory variables are resolved:
+-- after resolution, absent declarations are gone and the duplicate would be
+-- hidden.
+checkDeclaredNames
+  :: List (Service var)
+  -> List (CIDRSet var)
+  -> Validation (NonEmpty ValidationError) Unit
+checkDeclaredNames services cidrs =
+  checkDuplicates $
+    map (\service -> ServiceRef service.serviceName) services
+      <> map (\cidrSet -> CIDRRef (CIDRConnection cidrSet.setName)) cidrs
 
 -- | Reusable helper to make generic the assembly of an index
 -- according to two accessors, the first producing a key and the second one

@@ -159,8 +159,9 @@ renderFixture :: FilePath -> IO LazyByteString
 renderFixture fixturePath = runTestEff $ do
   declarations <- partitionDeclarations <$> assertParseDocument fixturePath
   let aggregatedInventory = AggregatedInventory mempty mempty
-  serviceDefinitions <- traverse (resolveServiceVars aggregatedInventory) declarations.services
-  cidrDefinitions <- traverse (resolveCIDRVars aggregatedInventory) declarations.cidrs
+  resolved <- resolveDeclarations aggregatedInventory declarations.services declarations.cidrs
+  let serviceDefinitions = resolved.services
+  let cidrDefinitions = resolved.cidrs
   let graph = buildGraph serviceDefinitions declarations.entities
   let serviceIndex = buildServiceIndex serviceDefinitions
   let cidrIndex = buildCidrIndex cidrDefinitions

@@ -77,7 +77,7 @@ printInventory coloursSettings AggregatedInventory {aggregatedAttributes, aggreg
   let tableElements =
         aggregatedVars
           & Map.elems
-          <&> (\InventoryVariable {name, value} -> (T.unpack (display name), T.unpack value))
+          <&> (\InventoryVariable {name, value} -> (T.unpack (display name), maybe "#null (absent)" T.unpack value))
   let getAttribute attr = T.unpack $ Map.findWithDefault "N/A" attr aggregatedAttributes
   let inventoryTable =
         layout

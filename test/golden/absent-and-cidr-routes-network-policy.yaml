@@ -1,0 +1,38 @@
+---
+# Generated with kitab version 0.1.0.0
+apiVersion: "cilium.io/v2"
+kind: CiliumNetworkPolicy
+metadata:
+  name: "app-network-policy"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: "app"
+  egress:
+    - toCIDRSet:
+        - cidr: "10.110.20.0/24" # PostgreSQL
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: "kube-system"
+            k8s-app: "kube-dns"
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toCIDRSet:
+        - cidr: "10.110.30.10/32" # Guardtime LB
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - toFQDNs:
+        - matchName: "gateway.example.com"
+    - toCIDRSet:
+        - cidr: "192.0.2.10/32" # Gateway LB

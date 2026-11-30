@@ -3,6 +3,7 @@
         { serviceName = "media-proxy"
         , serviceInfo = ServiceInfo
             { serviceFqdn = Nothing
+            , serviceCidrs = []
             , serviceContext = Nothing
             , servicePorts = fromList []
             , rendererProps = fromList []

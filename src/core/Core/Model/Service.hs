@@ -18,6 +18,7 @@ import Data.Set qualified as Set
 import GHC.Generics
 import Prettyprinter
 
+import Core.Model.CIDRSet (CidrEntry)
 import Core.Model.ContextName
 import Core.Model.EntityName
 import Core.Model.PortNode
@@ -85,6 +86,9 @@ emptyService =
 data ServiceInfo (var :: Type) = ServiceInfo
   { serviceFqdn :: Maybe (Either var Text)
   -- ^ Fqdn is a Cilium thing.
+  , serviceCidrs :: List (CidrEntry var)
+  -- ^ Addresses of the service, for targets that have no DNS name.
+  -- Rendered by Cilium as a @toCIDRSet@ rule.
   , serviceContext :: Maybe ContextName
   , servicePorts :: Set PortNode
   , rendererProps :: Map Text Text
@@ -97,6 +101,7 @@ emptyServiceInfo :: ServiceInfo a
 emptyServiceInfo =
   ServiceInfo
     { serviceFqdn = Nothing
+    , serviceCidrs = []
     , serviceContext = Nothing
     , servicePorts = Set.empty
     , rendererProps = Map.empty

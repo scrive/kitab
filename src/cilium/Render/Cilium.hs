@@ -40,7 +40,7 @@ toCiliumPolicy service =
           , egress =
               List.map cidrEgressRule service.cidrTargets
                 <> [dnsEgressRule] -- The implicit DNS requirement
-                <> List.map serviceEgressRule service.serviceTargets
+                <> List.concatMap serviceEgressRules service.serviceTargets
                 <> List.map entityEgressRule service.entityTargets
           }
     }
@@ -78,18 +78,27 @@ dnsEgressRule =
           ]
     }
 
-serviceEgressRule :: ResolvedConnection -> EgressRule
-serviceEgressRule connection =
-  case connection.connectionRoute of
-    SameContext ->
-      emptyEgressRule
-        { toEndpoints = Just [EndpointSelector $ Map.singleton "app" (display connection.connectionTarget)]
-        }
-    ViaFqdn hostname ->
-      emptyEgressRule
-        { toFQDNs = Just [MatchName hostname]
-        , toPorts = portNodesRule connection.connectionPorts
-        }
+-- | One egress rule per route of the connection
+serviceEgressRules :: ResolvedConnection -> List EgressRule
+serviceEgressRules connection =
+  NE.toList $ fmap (serviceEgressRule connection) connection.connectionRoutes
+
+serviceEgressRule :: ResolvedConnection -> Route -> EgressRule
+serviceEgressRule connection = \case
+  SameContext ->
+    emptyEgressRule
+      { toEndpoints = Just [EndpointSelector $ Map.singleton "app" (display connection.connectionTarget)]
+      }
+  ViaFqdn hostname ->
+    emptyEgressRule
+      { toFQDNs = Just [MatchName hostname]
+      , toPorts = portNodesRule connection.connectionPorts
+      }
+  ViaCidrs cidrs ->
+    emptyEgressRule
+      { toCIDRSet = Just . NE.toList $ fmap (\cidr -> CIDRRule cidr []) cidrs
+      , toPorts = portNodesRule connection.connectionPorts
+      }
 
 entityEgressRule :: ResolvedEntityAccess -> EgressRule
 entityEgressRule access =

@@ -34,7 +34,7 @@ inventory =
     { aggregatedAttributes = Map.empty
     , aggregatedVars =
         Map.fromList
-          [("cidr-var", InventoryVariable {name = "cidr-var", value = "10.0.0.0/8", description = Just "internal"})]
+          [("cidr-var", InventoryVariable {name = "cidr-var", value = Just "10.0.0.0/8", description = Just "internal"})]
     }
 
 -- | A single-rule CIDR set; only the rule varies between these tests.
@@ -53,7 +53,7 @@ testLiteralCidrUnchanged = do
   result <- resolveCIDRVar inventory (Right ("192.168.0.0/16", Just "lan"))
   assertEqual
     "Literal CIDR entry is preserved"
-    (Right ("192.168.0.0/16", Just "lan"))
+    (Just (Right ("192.168.0.0/16", Just "lan")))
     result
 
 testVariableCidrResolved :: TestEff Unit
@@ -61,7 +61,7 @@ testVariableCidrResolved = do
   result <- resolveCIDRVar inventory (Left (Var "cidr-var"))
   assertEqual
     "Variable resolves to its value and description"
-    (Right ("10.0.0.0/8", Just "internal"))
+    (Just (Right ("10.0.0.0/8", Just "internal")))
     result
 
 testCidrSetVarsResolved :: TestEff Unit
@@ -79,7 +79,7 @@ testCidrSetVarsResolved = do
             , excepts = [Right ("10.0.0.0/8", Just "internal"), Right ("172.16.0.0/12", Nothing)]
             }
   resolved <- resolveCIDRVars inventory cidrSet
-  assertEqual "Both cidr and excepts variables are resolved" expected resolved
+  assertEqual "Both cidr and excepts variables are resolved" (Just expected) resolved
 
 testUnresolvedCidrVar :: TestEff Unit
 testUnresolvedCidrVar = do
