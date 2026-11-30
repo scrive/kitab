@@ -583,6 +583,30 @@ inventory cloud=on-premises env=prod {
 * `NO_COLORS`: Disable terminal styling.
 * `DEBUG`: Force verbosity. Takes priority over `--quiet`.
 
+## ERRORS
+
+Kitab prints each error as `Error: [KITAB-NNN] <message>`.
+The words in angle brackets are replaced by the real values at runtime.
+
+<!-- scripths:mime text/plain -->
+| Code | Message |
+|------|---------|
+| KITAB-100 | Could not find file at "&lt;path&gt;". |
+| KITAB-154 | Could not find context &lt;context&gt; to filter services. |
+| KITAB-234 | Could not parse file "&lt;path&gt;". Got the following error: &lt;decode error&gt; |
+| KITAB-241 | &lt;source&gt; connects to &lt;target&gt; via &lt;connection type&gt;, but &lt;target&gt; connects to &lt;source&gt; via &lt;connection type&gt;. Both sides must use the same connection type. |
+| KITAB-241 | &lt;source&gt; declares more than one connection type to &lt;target&gt;: &lt;connection types&gt;. Keep only one. |
+| KITAB-241 | &lt;service&gt; declares a connection to itself. |
+| KITAB-241 | &lt;kind&gt; &lt;name&gt; is declared more than once. The last declaration would replace the others. |
+| KITAB-327 | Service &lt;source&gt; connects to undeclared service &lt;target&gt;. |
+| KITAB-368 | Service &lt;source&gt; cannot reach service &lt;target&gt;: it has no fqdn and is not in the same context. Cilium needs either a shared context or an fqdn to emit an egress rule. Note that each context is a separate cluster: a parent and a nested sub-context are not the same context, so nesting alone does not make services reachable. |
+| KITAB-381 | Service &lt;source&gt; connects to undeclared cidr-set &lt;cidr-set&gt;. |
+| KITAB-396 | Service &lt;source&gt; accesses undeclared entity &lt;entity&gt;. |
+| KITAB-412 | &lt;service&gt; has unknown value for &lt;prop&gt;: &lt;value&gt;. Supported values are &lt;supported values&gt; |
+| KITAB-412 | &lt;service&gt; has unknown puml prop: &lt;prop&gt;. Known props are puml:type |
+| KITAB-523 | Could not find a definition for &lt;variable&gt; in provided inventories. |
+<!-- /scripths:mime -->
+
 ## BUGS
 
 To report bugs, please visit https://github.com/scrive/kitab/issues.

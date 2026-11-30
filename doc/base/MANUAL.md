@@ -585,6 +585,23 @@ inventory cloud=on-premises env=prod {
 * `NO_COLORS`: Disable terminal styling.
 * `DEBUG`: Force verbosity. Takes priority over `--quiet`.
 
+## ERRORS
+
+Kitab prints each error as `Error: [KITAB-NNN] <message>`.
+The words in angle brackets are replaced by the real values at runtime.
+
+```haskell
+-- cabal: build-depends: kitab, kitab-prelude, text
+-- cabal: packages: ../../, ../../kitab-prelude
+-- cabal: default-extensions: PackageImports, NoImplicitPrelude
+-- cabal: ghc-options: -Wno-unused-packages -j -Wno-x-partial
+import CLI.Error
+import "kitab-prelude" Prelude
+import qualified Data.Text.IO as T
+
+T.putStr (renderCatalogueMarkdown errorCatalogue)
+```
+
 ## BUGS
 
 To report bugs, please visit https://github.com/scrive/kitab/issues.
