@@ -1,3 +1,4 @@
+{-# LANGUAGE QuasiQuotes #-}
 {-# LANGUAGE RecordWildCards #-}
 
 module Test.Utils
@@ -17,6 +18,7 @@ module Test.Utils
   , assertParseError
   , assertDecodeError
   , runCapturingErrors
+  , onPremisesInventory
   ) where
 
 import Data.List.NonEmpty (NonEmpty)
@@ -28,12 +30,16 @@ import Effectful.FileSystem
 import Effectful.FileSystem.IO.ByteString qualified as Filesystem
 import GHC.Stack
 import KDL
+import System.OsPath (osp)
 import Test.Tasty (TestTree)
 import Test.Tasty.HUnit qualified as HUnit
 import Test.Tasty.HUnit qualified as Test
 
 import CLI.Error
+import Core.Model.Inventory.Aggregated (AggregatedInventory, mergeInventories)
+import Core.Model.Inventory.Selector (Selector (..))
 import Core.Variable
+import Driver.Inventory (getInventories)
 import Parser (parseKitabDocument)
 import Parser.V1.Types
 
@@ -141,3 +147,9 @@ assertLeft _ (Left a) = pure a
 
 diffCmd :: String -> String -> List String
 diffCmd ref new = ["diff", "-u", ref, new]
+
+-- | The on-premises inventory of the "inventory-absent" fixture, for the given env
+onPremisesInventory :: Text -> TestEff AggregatedInventory
+onPremisesInventory env = do
+  inventories <- getInventories [osp|./test/fixtures/inventory-absent|]
+  pure $ mergeInventories (Selector (Just "on-premises")) (Selector Nothing) (Selector (Just env)) inventories

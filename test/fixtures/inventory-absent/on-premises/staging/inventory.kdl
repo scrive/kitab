@@ -1,0 +1,6 @@
+inventory cloud="on-premises" env="staging" {
+	// An absent value of a less specific inventory is replaced by a value
+	var "guardtime-fqdn" {
+		value "guardtime.staging.example.com"
+	}
+}

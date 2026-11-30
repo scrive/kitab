@@ -1,0 +1,14 @@
+inventory cloud="on-premises" {
+	var "guardtime-fqdn" {
+		value #null
+		description "No DNS name for Guardtime in this cloud"
+	}
+
+	var "tracing-fqdn" {
+		value "tracing.example.com"
+	}
+
+	var "pg-integrations-cidr" {
+		value "10.0.0.0/24"
+	}
+}

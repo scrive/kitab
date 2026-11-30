@@ -2,6 +2,7 @@ module CLI.Cmd.Generate
   ( GenerateOptions (..)
   , OutputFormat (..)
   , runGenerate
+  , prepareModel
   , supportedOutputFormats
   ) where
 
@@ -26,6 +27,7 @@ import Driver.Colours
 import Driver.Environment qualified as Driver
 import Driver.GEXF
 import Driver.Inventory
+import Driver.Output (printWarnings)
 import Driver.Parsing (parseInputs)
 import Driver.Puml
 import Driver.Variable
@@ -83,24 +85,29 @@ runGenerate options = do
           (Selector options.environment)
           inventories
   when (isVerbose verbosity) $ printInventory coloursSettings aggregatedInventory
-  model <- prepareModel aggregatedInventory allDeclarations
+  (model, warnings) <- prepareModel aggregatedInventory allDeclarations
+  printWarnings verbosity warnings
   case options.format of
     PumlFormat -> renderToPuml model options.outputDir options.versionStamp verbosity
     CiliumFormat -> renderToCilium options.contextFilters model options.outputDir options.versionStamp verbosity
     GexfFormat -> renderToGEXF model options.outputDir options.versionStamp verbosity
 
--- | 1. Resolve inventory variables of Services
---   2. Resolve inventory variables of CIDR Sets
---  assemble the render model, and validate its connection graph.
+-- | 0. Reject duplicate names among the declarations
+--   1. Resolve inventory variables of Services and CIDR Sets, removing the
+--      ones that are absent from the inventory and the edges towards them
+--   2. Assemble the render model, and validate its connection graph.
 -- Accumulated 'CLIError's are thrown on any unresolved variable or graph inconsistency,
 -- so that the format-specific renderers downstream operate on a known-good model.
+-- Also returns the warnings about removed declarations and edges.
 prepareModel
   :: Error (NonEmpty CLIError) :> es
   => AggregatedInventory
   -> Declarations
-  -> Eff es PreparedModel
+  -> Eff es (Tuple2 PreparedModel (List Text))
 prepareModel aggregatedInventory declarations = do
-  services <- traverse (resolveServiceVars aggregatedInventory) declarations.services
-  cidrs <- traverse (resolveCIDRVars aggregatedInventory) declarations.cidrs
-  let result = buildPreparedModel services declarations.entities cidrs declarations.contexts
-  throwOnFailure graphValidationError result
+  throwOnFailure graphValidationError $
+    checkDeclaredNames declarations.services declarations.cidrs
+  resolved <- resolveDeclarations aggregatedInventory declarations.services declarations.cidrs
+  let result = buildPreparedModel resolved.services declarations.entities resolved.cidrs declarations.contexts
+  model <- throwOnFailure graphValidationError result
+  pure (model, resolved.warnings)

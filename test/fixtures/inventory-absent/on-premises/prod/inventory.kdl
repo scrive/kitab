@@ -1,0 +1,24 @@
+inventory cloud="on-premises" env="prod" {
+	var "guardtime-cidr" {
+		value "10.110.30.10/32"
+		description "Guardtime LB"
+	}
+
+	// A value of a less specific inventory is replaced by an absent value
+	var "tracing-fqdn" {
+		value #null
+	}
+
+	var "ntp-cidr" {
+		value #null
+	}
+
+	var "pg-cidr" {
+		value "10.110.20.0/24"
+		description "PostgreSQL"
+	}
+
+	var "pg-integrations-cidr" {
+		value #null
+	}
+}

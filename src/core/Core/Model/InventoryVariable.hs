@@ -9,7 +9,10 @@ newtype VariableName = VariableName Text
 
 data InventoryVariable = InventoryVariable
   { name :: VariableName
-  , value :: Text
+  , value :: Maybe Text
+  -- ^ 'Nothing' when the inventory declares the variable explicitly absent
+  -- (@value #null@), meaning that what it describes does not exist in this
+  -- cloud/env.
   , description :: Maybe Text
   }
   deriving stock (Show)
@@ -23,6 +26,6 @@ emptyInventoryVariable :: InventoryVariable
 emptyInventoryVariable =
   InventoryVariable
     { name = ""
-    , value = ""
+    , value = Just ""
     , description = Nothing
     }

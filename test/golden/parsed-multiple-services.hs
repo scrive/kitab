@@ -28,6 +28,7 @@
         { serviceName = "media-proxy"
         , serviceInfo = ServiceInfo
             { serviceFqdn = Nothing
+            , serviceCidrs = []
             , serviceContext = Just "k8s"
             , servicePorts = fromList []
             , rendererProps = fromList []
@@ -70,6 +71,7 @@
         , serviceInfo = ServiceInfo
             { serviceFqdn = Just
                 ( Right "tracing.internal.network" )
+            , serviceCidrs = []
             , serviceContext = Nothing
             , servicePorts = fromList
                 [ PortNode
@@ -95,6 +97,7 @@
         , serviceInfo = ServiceInfo
             { serviceFqdn = Just
                 ( Right "opensearch.internal.network" )
+            , serviceCidrs = []
             , serviceContext = Nothing
             , servicePorts = fromList
                 [ PortNode
@@ -116,6 +119,7 @@
         , serviceInfo = ServiceInfo
             { serviceFqdn = Just
                 ( Right "s3.amazonaws.com" )
+            , serviceCidrs = []
             , serviceContext = Nothing
             , servicePorts = fromList
                 [ PortNode
@@ -137,6 +141,7 @@
         , serviceInfo = ServiceInfo
             { serviceFqdn = Just
                 ( Right "smtp.eu.mailgun.org" )
+            , serviceCidrs = []
             , serviceContext = Nothing
             , servicePorts = fromList
                 [ PortNode
@@ -157,6 +162,7 @@
         { serviceName = "user-registry"
         , serviceInfo = ServiceInfo
             { serviceFqdn = Nothing
+            , serviceCidrs = []
             , serviceContext = Just "k8s"
             , servicePorts = fromList []
             , rendererProps = fromList []
@@ -172,6 +178,7 @@
         { serviceName = "main-app"
         , serviceInfo = ServiceInfo
             { serviceFqdn = Nothing
+            , serviceCidrs = []
             , serviceContext = Just "k8s"
             , servicePorts = fromList []
             , rendererProps = fromList []

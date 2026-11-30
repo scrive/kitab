@@ -10,11 +10,13 @@ import Data.Set qualified as Set
 import GHC.Generics
 import KDL
 
+import Core.Model.CIDRSet (CidrEntry)
 import Core.Model.ContextName
 import Core.Model.PortNode
 import Core.Model.Service
 import Core.Variable
 import Parser.Util (pickAll, pickOne)
+import Parser.V1.CIDRSet (cidrDecoder)
 import Parser.V1.EntityName
 import Parser.V1.PortNode
 import Parser.V1.ServiceContext
@@ -23,6 +25,7 @@ import Parser.V1.Var
 
 data ServiceMetadata (var :: Type)
   = FQDNNode (Either var Text)
+  | ServiceCidrNode (CidrEntry var)
   | DependsOnNode Connection
   | ServiceContextNode ContextName
   | ServicePortNode PortNode
@@ -38,6 +41,7 @@ serviceDecoder = KDL.nodeWith "service" $ do
   mixedChildren <-
     KDL.children . KDL.many $
       (FQDNNode <$> fqdnDecoder)
+        <|> (ServiceCidrNode <$> cidrDecoder)
         <|> (ServicePortNode <$> portDecoder)
         <|> (DependsOnNode <$> dependsOnDecoder)
         <|> (AccessNode <$> accessDecoder)
@@ -46,9 +50,10 @@ serviceDecoder = KDL.nodeWith "service" $ do
         <|> (CallTool <$> toolCallDecoder)
 
   let serviceFqdn = pickOne #_FQDNNode mixedChildren
+  let serviceCidrs = pickAll #_ServiceCidrNode mixedChildren
   let servicePorts = Set.fromList $ pickAll #_ServicePortNode mixedChildren
   let serviceContext = pickOne #_ServiceContextNode mixedChildren
-  let serviceInfo = ServiceInfo {serviceFqdn, serviceContext, servicePorts, rendererProps}
+  let serviceInfo = ServiceInfo {serviceFqdn, serviceCidrs, serviceContext, servicePorts, rendererProps}
   let serviceConnections = pickAll #_DependsOnNode mixedChildren
   let entityAccesses = pickAll #_AccessNode mixedChildren
   let cidrConnections = pickAll #_ConnectNode mixedChildren

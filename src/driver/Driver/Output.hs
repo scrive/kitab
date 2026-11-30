@@ -19,3 +19,13 @@ writeArtifact
 writeArtifact verbosity outputPath rendered = do
   when (isVerbose verbosity) (Console.putStrLn $ "Writing file " <> BS8.pack outputPath)
   FileSystem.writeFile outputPath (T.encodeUtf8 rendered)
+
+-- | Print each warning on its own line, unless the output is quiet
+printWarnings
+  :: Console :> es
+  => VerbositySetting
+  -> List Text
+  -> Eff es Unit
+printWarnings verbosity warnings =
+  when (isVerbose verbosity) $
+    for_ warnings (\warning -> Console.putStrLn (T.encodeUtf8 ("Warning: " <> warning)))

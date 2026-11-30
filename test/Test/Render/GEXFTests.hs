@@ -38,7 +38,7 @@ renderServices = runTestEff $ do
   declarations <- partitionDeclarations <$> assertParseDocument "test/fixtures/multiple-service-definitions.kdl"
   let entities = declarations.entities
   let aggregatedInventory = AggregatedInventory mempty mempty
-  serviceDefinitions <- traverse (resolveServiceVars aggregatedInventory) declarations.services
+  serviceDefinitions <- (.services) <$> resolveDeclarations aggregatedInventory declarations.services declarations.cidrs
   let graph = buildGraph serviceDefinitions entities
   let serviceIndex = buildServiceIndex serviceDefinitions
   void . assertRight "Graph is invalid" $ validationToEither (checkGraph graph)
@@ -53,7 +53,7 @@ renderConnectOnly = runTestEff $ do
   declarations <- partitionDeclarations <$> assertParseDocument "test/fixtures/connect-only.kdl"
   let entities = declarations.entities
   let aggregatedInventory = AggregatedInventory mempty mempty
-  serviceDefinitions <- traverse (resolveServiceVars aggregatedInventory) declarations.services
+  serviceDefinitions <- (.services) <$> resolveDeclarations aggregatedInventory declarations.services declarations.cidrs
   let graph = buildGraph serviceDefinitions entities
   let serviceIndex = buildServiceIndex serviceDefinitions
   void . assertRight "Graph is invalid" $ validationToEither (checkGraph graph)
