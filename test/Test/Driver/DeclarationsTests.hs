@@ -2,6 +2,7 @@
 
 module Test.Driver.DeclarationsTests (test) where
 
+import Control.Monad
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
@@ -139,5 +140,8 @@ assertPolicyHas cloud expected =
 
 assertGenerateFails :: OsPath -> ErrorCode -> TestEff Unit
 assertGenerateFails inventoryDir code =
-  withTempTree [] $ (runCiliumGenerate "b" inventoryDir
-   Control.Monad.>=> assertErrorCodes [code])
+  withTempTree
+    []
+    ( runCiliumGenerate "b" inventoryDir
+        >=> assertErrorCodes [code]
+    )

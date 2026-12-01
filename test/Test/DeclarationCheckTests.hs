@@ -60,9 +60,11 @@ test =
           (checkDeclarations [declaration "x", cidrDeclaration "db-cidr"] [] (varUses [] [cidrSetExcepting "x"]))
     , testGroup
         "Declared descriptions"
-        [ testProperty "Names and values do not change" . forAll genDescriptionCase $ (\(declarations, inventory) ->
-              let result = withDeclaredDescriptions declarations inventory
-              in fmap (.value) result.vars === fmap (.value) inventory.vars .&&. result.attributes === inventory.attributes)
+        [ testProperty "Names and values do not change" . forAll genDescriptionCase $
+            ( \(declarations, inventory) ->
+                let result = withDeclaredDescriptions declarations inventory
+                in fmap (.value) result.vars === fmap (.value) inventory.vars .&&. result.attributes === inventory.attributes
+            )
         , testProperty "A value description wins, else the first declaration gives it" $
             forAll genDescriptionCase propDescriptionFallback
         ]
