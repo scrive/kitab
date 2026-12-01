@@ -60,10 +60,9 @@ test =
           (checkDeclarations [declaration "x", cidrDeclaration "db-cidr"] [] (varUses [] [cidrSetExcepting "x"]))
     , testGroup
         "Declared descriptions"
-        [ testProperty "Names and values do not change" $
-            forAll genDescriptionCase $ \(declarations, inventory) ->
+        [ testProperty "Names and values do not change" . forAll genDescriptionCase $ (\(declarations, inventory) ->
               let result = withDeclaredDescriptions declarations inventory
-              in fmap (.value) result.vars === fmap (.value) inventory.vars .&&. result.attributes === inventory.attributes
+              in fmap (.value) result.vars === fmap (.value) inventory.vars .&&. result.attributes === inventory.attributes)
         , testProperty "A value description wins, else the first declaration gives it" $
             forAll genDescriptionCase propDescriptionFallback
         ]
@@ -304,9 +303,7 @@ propInvalidValues (declarations, inventoryFiles, uses) =
         (Just value, _) -> isReported inventoryFile.path inventoryVar value Nothing === False
         (Nothing, _) -> property True
       anyInvalid = any isAnyInvalidValue errors
-  in cover 20 anyInvalid "some value is invalid"
-       $ counterexample (show errors)
-       $ conjoin (concatMap (\inventoryFile -> map (expectation inventoryFile) inventoryFile.varList) inventoryFiles)
+  in (cover 20 anyInvalid "some value is invalid" . counterexample (show errors) $ conjoin (concatMap (\inventoryFile -> map (expectation inventoryFile) inventoryFile.varList) inventoryFiles))
   where
     isInvalidValueOf path name value typeName = \case
       InvalidValue errorPath errorName errorValue errorType _ ->

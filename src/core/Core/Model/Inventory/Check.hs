@@ -163,7 +163,7 @@ checkDeclarations declarations inventoryFiles uses =
     -- the same attributes.
     sameAttributes =
       inventoryFiles
-        & zipWith (\earlier inventoryFile -> (earlier, inventoryFile)) (List.inits inventoryFiles)
+        & zipWith ((,)) (List.inits inventoryFiles)
         & mapMaybe
           ( \(earlier, inventoryFile) ->
               find (\other -> other.attributes == inventoryFile.attributes) earlier

@@ -139,5 +139,5 @@ assertPolicyHas cloud expected =
 
 assertGenerateFails :: OsPath -> ErrorCode -> TestEff Unit
 assertGenerateFails inventoryDir code =
-  withTempTree [] $ \outputDir ->
-    runCiliumGenerate "b" inventoryDir outputDir >>= assertErrorCodes [code]
+  withTempTree [] $ (runCiliumGenerate "b" inventoryDir
+   Control.Monad.>=> assertErrorCodes [code])

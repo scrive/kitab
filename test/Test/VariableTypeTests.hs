@@ -21,17 +21,15 @@ test =
             forAll genFqdn (isValid fqdnType)
         , testProperty "A trailing dot is accepted" $
             forAll genFqdn (\name -> isValid fqdnType (name <> "."))
-        , testProperty "A character other than a letter, a digit, '-' or '.' is rejected" $
-            forAll genFqdn $ \name ->
+        , testProperty "A character other than a letter, a digit, '-' or '.' is rejected" . forAll genFqdn $ (\name ->
               forAll (elements forbiddenFqdnChars) $ \c ->
                 forAll (choose (0, T.length name)) $ \position ->
-                  isInvalid fqdnType (insertAt position (T.singleton c) name)
-        , testProperty "A label that starts or ends with '-' is rejected, in any position" $
-            forAll genFqdn $ \name ->
+                  isInvalid fqdnType (insertAt position (T.singleton c) name))
+        , testProperty "A label that starts or ends with '-' is rejected, in any position" . forAll genFqdn $ (\name ->
               let labels = T.splitOn "." name
               in forAll (choose (0, length labels - 1)) $ \index ->
                    let withLabel change = T.intercalate "." (zipWith (\i fqdnLabel -> if i == index then change fqdnLabel else fqdnLabel) [0 ..] labels)
-                   in isInvalid fqdnType (withLabel ("-" <>)) .&&. isInvalid fqdnType (withLabel (<> "-"))
+                   in isInvalid fqdnType (withLabel ("-" <>)) .&&. isInvalid fqdnType (withLabel (<> "-")))
         , testProperty "A label of 64 characters is rejected" $
             forAll genFqdn (\name -> isInvalid fqdnType (T.replicate 64 "a" <> "." <> name))
         , testProperty "A name of more than 253 characters is rejected" $
@@ -60,18 +58,16 @@ test =
             forAll genIPv4 (\address -> forAll (choose (33, 999)) (isInvalid cidrType . withPrefix address))
         , testProperty "An IPv6 prefix longer than 128 is rejected" $
             forAll genIPv6 (\address -> forAll (choose (129, 999)) (isInvalid cidrType . withPrefix address))
-        , testProperty "An IPv4 octet larger than 255 is rejected" $
-            forAll (vectorOf 3 (choose (0, 255))) $ \octets ->
+        , testProperty "An IPv4 octet larger than 255 is rejected" . forAll (vectorOf 3 (choose (0, 255))) $ (\octets ->
               forAll (choose (256, 999)) $ \badOctet ->
                 forAll (choose (0, 3)) $ \position ->
                   forAll (choose (0, 32)) $ \prefix ->
-                    isInvalid cidrType (withPrefix (renderOctets (insertListAt position badOctet octets)) prefix)
+                    isInvalid cidrType (withPrefix (renderOctets (insertListAt position badOctet octets)) prefix))
         , testProperty "An address with no prefix is rejected" $
             forAll (oneof [genIPv4, genIPv6]) (isInvalid cidrType)
-        , testProperty "Spaces before or after a range are rejected" $
-            forAll genCidr $ \cidr ->
+        , testProperty "Spaces before or after a range are rejected" . forAll genCidr $ (\cidr ->
               forAll (elements [" ", "\t", "\n"]) $ \space ->
-                isInvalid cidrType (space <> cidr) .&&. isInvalid cidrType (cidr <> space)
+                isInvalid cidrType (space <> cidr) .&&. isInvalid cidrType (cidr <> space))
         , testThat "Valid examples" $
             traverse_ (assertAccepted cidrType) ["::/0", "10.110.20.5/24", "::ffff:10.0.0.1/128"]
         , testThat "Invalid examples" $

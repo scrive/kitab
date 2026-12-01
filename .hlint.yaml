@@ -24,6 +24,7 @@
 
 # Not great for readability.
 - ignore: {name: "Use map with tuple-section"}
+- ignore: {name: "Use tuple-section"}
 
 # We don't want this as it doesn't really help anything and sometimes
 # makes the code harder to read:
@@ -33,6 +34,8 @@
 # Perhaps:
 #   (`DocumentObjectVersionDoesNotMatch` object_version)
 - ignore: {name: "Avoid lambda using `infix`"}
+- ignore: {name: "Avoid lambda"}
+
 
 # Condemn nub and friends
 - warn: {lhs: nub (sort x), rhs: Data.List.Extra.nubSort x}

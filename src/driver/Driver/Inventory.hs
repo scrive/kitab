@@ -68,9 +68,7 @@ listInventoryFiles
 listInventoryFiles baseDir = do
   root <- OsPath.decodeUtf baseDir
   declarationsFile <- (root </>) <$> OsPath.decodeUtf declarationsFileName
-  go [] root
-    <&> filter (/= declarationsFile)
-    <&> List.sort
+  (go [] root <&> List.sort . filter (/= declarationsFile))
     >>= traverse OsPath.encodeUtf
   where
     go state dirPath = do
