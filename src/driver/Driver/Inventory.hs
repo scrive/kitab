@@ -1,11 +1,16 @@
+{-# LANGUAGE QuasiQuotes #-}
+
 -- |  This is where the logic for gathering inventories
 module Driver.Inventory
-  ( getInventories
+  ( declarationsFileName
+  , getInventories
+  , getInventoryFiles
   , listInventoryFiles
-  , parseInventories
+  , parseInventoryFiles
   , printInventory
   ) where
 
+import Data.List qualified as List
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as Map
@@ -22,31 +27,48 @@ import Effectful.FileSystem.IO.ByteString qualified as FileSystem
 import KDL qualified
 import Layoutz
 import System.FilePath (takeExtension, (</>))
-import System.OsPath (OsPath)
+import System.OsPath (OsPath, osp)
 import System.OsPath qualified as OsPath
 
-import CLI.Error (CLIError, kdlParseError)
+import CLI.Error (CLIError, kdlParseError, renderPath)
 import Core.Model.Inventory
 import Core.Model.Inventory.Aggregated (AggregatedInventory (..))
 import Core.Model.InventoryVariable
 import Driver.Colours
 import Parser.V1.Inventory
 
+-- | The file that declares the variables, at the root of the inventory
+-- directory. It is not an inventory.
+declarationsFileName :: OsPath
+declarationsFileName = [osp|variables.kdl|]
+
+-- | Read the inventories with no check against @variables.kdl@. For tests
+-- and tools only: 'Driver.Declarations.loadCheckedInventories' is the
+-- loader for @generate@.
 getInventories
   :: (FileSystem :> es, Error (NonEmpty CLIError) :> es)
   => OsPath
   -> Eff es (List Inventory)
-getInventories baseDir = do
-  files <- listInventoryFiles baseDir
-  parseInventories files
+getInventories baseDir = map toInventory <$> getInventoryFiles baseDir
 
+getInventoryFiles
+  :: (FileSystem :> es, Error (NonEmpty CLIError) :> es)
+  => OsPath
+  -> Eff es (List InventoryFile)
+getInventoryFiles baseDir = do
+  files <- listInventoryFiles baseDir
+  parseInventoryFiles files
+
+-- | All the @.kdl@ files under the directory, except the declarations file
+-- at its root. A @variables.kdl@ in a subdirectory is an inventory.
 listInventoryFiles
   :: FileSystem :> es
   => OsPath
   -> Eff es (List OsPath)
-listInventoryFiles baseDir =
-  OsPath.decodeUtf baseDir
-    >>= go []
+listInventoryFiles baseDir = do
+  root <- OsPath.decodeUtf baseDir
+  declarationsFile <- (root </>) <$> OsPath.decodeUtf declarationsFileName
+  (go [] root <&> List.sort . filter (/= declarationsFile))
     >>= traverse OsPath.encodeUtf
   where
     go state dirPath = do
@@ -57,14 +79,14 @@ listInventoryFiles baseDir =
       foldM go (inventories <> state) dirPaths
     isValidInventory name = takeExtension name == ".kdl"
 
-parseInventories
+parseInventoryFiles
   :: (Error (NonEmpty CLIError) :> es, FileSystem :> es)
   => List OsPath
-  -> Eff es (List Inventory)
-parseInventories inventoryFilePaths = do
+  -> Eff es (List InventoryFile)
+parseInventoryFiles inventoryFilePaths = do
   concatForM inventoryFilePaths $ \inputPath -> do
     fileContent <- FileSystem.readFile =<< OsPath.decodeUtf inputPath
-    let result = KDL.decodeWith (KDL.document inventoryDecoder) (T.decodeUtf8 fileContent)
+    let result = KDL.decodeWith (KDL.document (inventoryFileDecoder (renderPath inputPath))) (T.decodeUtf8 fileContent)
     case result of
       Right a -> pure [a]
       Left err -> do

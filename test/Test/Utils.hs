@@ -19,25 +19,41 @@ module Test.Utils
   , assertDecodeError
   , runCapturingErrors
   , onPremisesInventory
+  , withTempTree
+  , copyFixtureTree
+  , mkInventoryFile
+  , assertErrorCodes
+  , genAttributes
+  , variableNames
+  , smallListOf
+  , genInventoryVariable
   ) where
 
 import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NE
+import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as T
 import Effectful
 import Effectful.Error.Static (Error, runErrorNoCallStack, runErrorWith)
 import Effectful.FileSystem
 import Effectful.FileSystem.IO.ByteString qualified as Filesystem
+import Effectful.Temporary (runTemporary, withSystemTempDirectory)
 import GHC.Stack
 import KDL
-import System.OsPath (osp)
+import System.FilePath (makeRelative, takeDirectory, (</>))
+import System.OsPath (OsPath, osp)
+import System.OsPath qualified as OsPath
 import Test.Tasty (TestTree)
 import Test.Tasty.HUnit qualified as HUnit
 import Test.Tasty.HUnit qualified as Test
+import Test.Tasty.QuickCheck (Gen, choose, elements, frequency, vectorOf)
 
 import CLI.Error
+import Core.Model.Inventory (InventoryFile (..))
 import Core.Model.Inventory.Aggregated (AggregatedInventory, mergeInventories)
 import Core.Model.Inventory.Selector (Selector (..))
+import Core.Model.InventoryVariable (InventoryVariable (..), VariableName)
 import Core.Variable
 import Driver.Inventory (getInventories)
 import Parser (parseKitabDocument)
@@ -153,3 +169,65 @@ onPremisesInventory :: Text -> TestEff AggregatedInventory
 onPremisesInventory env = do
   inventories <- getInventories [osp|./test/fixtures/inventory-absent|]
   pure $ mergeInventories (Selector (Just "on-premises")) (Selector Nothing) (Selector (Just env)) inventories
+
+-- | Run the action on a temporary directory that holds the given files.
+-- Each file is a path relative to the directory, and its content.
+withTempTree :: List (Tuple2 FilePath Text) -> (OsPath -> TestEff a) -> TestEff a
+withTempTree files action =
+  runTemporary . withSystemTempDirectory "kitab-test" $ \dir -> do
+    forM_ files $ \(relativePath, content) -> do
+      let filePath = dir </> relativePath
+      createDirectoryIfMissing True (takeDirectory filePath)
+      Filesystem.writeFile filePath (T.encodeUtf8 content)
+    osDir <- OsPath.encodeUtf dir
+    raise (action osDir)
+
+-- | Read all the files under a fixture directory, as input for 'withTempTree'.
+copyFixtureTree :: FilePath -> TestEff (List (Tuple2 FilePath Text))
+copyFixtureTree root = go root
+  where
+    go dir = do
+      names <- listDirectory dir
+      concatForM names $ \name -> do
+        let path = dir </> name
+        isDirectory <- doesDirectoryExist path
+        if isDirectory
+          then go path
+          else do
+            content <- Filesystem.readFile path
+            pure [(makeRelative root path, T.decodeUtf8 content)]
+
+-- | An inventory file with the given path, attributes and variables.
+mkInventoryFile :: Text -> List (Tuple2 Text Text) -> List InventoryVariable -> InventoryFile
+mkInventoryFile path attributes varList = InventoryFile {path, attributes = Map.fromList attributes, varList}
+
+-- | Assert that the action failed with exactly these error codes, in order.
+assertErrorCodes :: HasCallStack => List ErrorCode -> Either (NonEmpty CLIError) a -> TestEff Unit
+assertErrorCodes expected result = do
+  errors <- assertLeft ("Expected the errors " <> show expected) result
+  assertEqual "Error codes" expected (map (.errorCode) (NE.toList errors))
+
+-- | Inventory attributes for property tests. Each key is absent or has one
+-- of two values.
+genAttributes :: Gen (Map Text Text)
+genAttributes = do
+  pairs <- forM [("cloud", ["a", "b"]), ("env", ["prod", "dev"]), ("region", ["r"])] $ \(key, values) ->
+    elements (Nothing : map (\value -> Just (key, value)) values)
+  pure (Map.fromList (catMaybes pairs))
+
+-- | A small pool of names, so that names collide often.
+variableNames :: List VariableName
+variableNames = ["v1", "v2", "v3", "v4"]
+
+-- | Lists of 0 to 4 elements, so that names collide often.
+smallListOf :: Gen a -> Gen (List a)
+smallListOf gen = choose (0, 4) >>= (`vectorOf` gen)
+
+-- | A variable with a name of 'variableNames', a value that is valid or not
+-- for each built-in type (or #null), and sometimes its own description.
+genInventoryVariable :: Gen InventoryVariable
+genInventoryVariable = do
+  name <- elements variableNames
+  value <- frequency [(1, pure Nothing), (3, Just <$> elements ["a.example.com", "10.0.0.0/24", "x_y", "10.0.0.1"])]
+  description <- elements [Nothing, Just "Own"]
+  pure InventoryVariable {name, value, description}

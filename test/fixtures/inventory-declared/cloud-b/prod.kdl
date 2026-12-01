@@ -1,0 +1,19 @@
+inventory cloud="b" env="prod" {
+	var "db-cidr" {
+		value "10.3.0.0/24"
+		description "DB (site 3)"
+	}
+
+	var "cache-fqdn" {
+		value "cache.b.example.com"
+	}
+
+	var "tracing-fqdn" {
+		value #null
+		description "No tracing in cloud b"
+	}
+
+	var "unused-fqdn" {
+		value "unused.example.com"
+	}
+}

@@ -1,18 +1,19 @@
 module Parser.V1.Inventory where
 
-import Data.Map.Strict qualified as Map
 import KDL
 
 import Core.Model.Inventory
 import Core.Model.InventoryVariable
 
-inventoryDecoder :: NodeListDecoder Inventory
-inventoryDecoder = KDL.nodeWith "inventory" $ do
+-- | Takes the rendered path of the file, kept in the result for the messages.
+inventoryFileDecoder :: Text -> NodeListDecoder InventoryFile
+inventoryFileDecoder path = KDL.nodeWith "inventory" $ do
   attributes <- remainingPropsWith KDL.string
-  vars <- do
-    results <- KDL.children (KDL.many varDecoder)
-    pure $ Map.fromList (fmap (\r -> (r.name, r)) results)
-  pure Inventory {attributes, vars}
+  varList <- KDL.children (KDL.many varDecoder)
+  pure InventoryFile {path, attributes, varList}
+
+inventoryDecoder :: NodeListDecoder Inventory
+inventoryDecoder = toInventory <$> inventoryFileDecoder ""
 
 varDecoder :: NodeListDecoder InventoryVariable
 varDecoder = KDL.nodeWith "var" $ do

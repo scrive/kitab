@@ -1,6 +1,8 @@
 module Core.Model.Inventory.Aggregated
   ( AggregatedInventory (..)
   , mergeInventories
+  , mergeForAttributes
+  , leafInventories
   , lookup
   ) where
 
@@ -33,15 +35,28 @@ mergeInventories cloudSelector regionSelector environmentSelector inventories =
           selectorToArg "cloud" cloudSelector
             <> selectorToArg "region" regionSelector
             <> selectorToArg "env" environmentSelector
-      aggregatedVars =
-        inventories
-          & List.filter (\inventory -> inventory.attributes `Map.isSubmapOf` selectorQuery)
-          & List.sortOn (Down . Map.size . (.attributes))
-          & List.foldl' (\acc inventory -> Map.union acc inventory.vars) Map.empty
   in AggregatedInventory
        { aggregatedAttributes = selectorQuery
-       , aggregatedVars
+       , aggregatedVars = mergeForAttributes selectorQuery inventories
        }
+
+-- | The variables of each inventory whose attributes are a submap of the
+-- given attributes. The most specific inventory wins.
+mergeForAttributes :: Map Text Text -> List Inventory -> Map VariableName InventoryVariable
+mergeForAttributes attributes inventories =
+  inventories
+    & List.filter (\inventory -> inventory.attributes `Map.isSubmapOf` attributes)
+    & List.sortOn (\inventory -> Down (Map.size inventory.attributes))
+    & List.foldl' (\acc inventory -> Map.union acc inventory.vars) Map.empty
+
+-- | The inventories whose attribute set is not a strict subset of the
+-- attribute set of another inventory. The input order is kept.
+leafInventories :: List InventoryFile -> List InventoryFile
+leafInventories inventoryFiles =
+  filter (\candidate -> not (any (isStrictlyMoreSpecific candidate) inventoryFiles)) inventoryFiles
+  where
+    isStrictlyMoreSpecific candidate other =
+      candidate.attributes `Map.isSubmapOf` other.attributes && candidate.attributes /= other.attributes
 
 -- | Turn a selector into a single keyed attribute, or nothing when unset.
 selectorToArg :: Text -> Selector a -> List (Tuple2 Text Text)

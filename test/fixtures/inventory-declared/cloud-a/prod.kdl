@@ -1,0 +1,9 @@
+inventory cloud="a" env="prod" {
+	var "db-cidr" {
+		value "10.1.0.0/24"
+	}
+
+	var "cache-fqdn" {
+		value "cache.prod.a.example.com"
+	}
+}

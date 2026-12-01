@@ -1,0 +1,9 @@
+inventory cloud="a" {
+	var "tracing-fqdn" {
+		value "tracing.a.example.com"
+	}
+
+	var "unused-fqdn" {
+		value "unused.example.com"
+	}
+}

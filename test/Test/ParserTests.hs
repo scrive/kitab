@@ -24,10 +24,12 @@ import Core.Model.PortNode
 import Core.Model.Service
 import Core.Model.ServiceContext
 import Core.Model.ServiceName
+import Core.Model.VariableDeclaration
 import Core.Variable
 import Parser.V1.Inventory (inventoryDecoder)
 import Parser.V1.Service
 import Parser.V1.Types
+import Parser.V1.VariableDeclaration (variablesDecoder)
 import Test.Utils
 
 test :: TestTree
@@ -77,6 +79,12 @@ test =
         , testThat
             "Service with variable"
             testParsingServiceWithVar
+        ]
+    , testGroup
+        "Variable declarations"
+        [ testThat "Declarations are parsed in file order, with duplicates" testParseDeclarations
+        , testThat "A declaration needs a type" testDeclarationNeedsType
+        , testThat "A declaration needs a description" testDeclarationNeedsDescription
         ]
     ]
 
@@ -230,3 +238,58 @@ testPartitionOrder = do
       serviceB = emptyService {serviceName = "B"}
   let result = partitionDeclarations [ServiceDeclaration serviceA, ServiceDeclaration serviceB]
   assertEqual "Declaration order is preserved" [serviceA, serviceB] result.services
+
+testParseDeclarations :: TestEff Unit
+testParseDeclarations = do
+  result <- assertParse (KDL.document variablesDecoder) "test/fixtures/declarations/valid.kdl"
+  assertEqual
+    "Expected declarations"
+    [ VariableDeclaration
+        { name = "guardtime-cidr"
+        , typeName = "cidr"
+        , optional = True
+        , description = "Guardtime load balancer range"
+        }
+    , VariableDeclaration
+        { name = "opensearch-fqdn"
+        , typeName = "fqdn"
+        , optional = False
+        , description = "OpenSearch API"
+        }
+    , VariableDeclaration
+        { name = "opensearch-fqdn"
+        , typeName = "fqdn"
+        , optional = False
+        , description = "OpenSearch API, declared again"
+        }
+    ]
+    result
+
+-- | Assert that the text is not a valid declarations file.
+assertDeclarationsRejected :: String -> Text -> TestEff Unit
+assertDeclarationsRejected message content =
+  void $ assertLeft message (KDL.decodeWith (KDL.document variablesDecoder) content)
+
+testDeclarationNeedsType :: TestEff Unit
+testDeclarationNeedsType =
+  assertDeclarationsRejected
+    "A declaration with no type"
+    """
+    variables {
+      var "opensearch-fqdn" {
+        description "OpenSearch API"
+      }
+    }
+    """
+
+testDeclarationNeedsDescription :: TestEff Unit
+testDeclarationNeedsDescription =
+  assertDeclarationsRejected
+    "A declaration with no description"
+    """
+    variables {
+      var "opensearch-fqdn" {
+        type "fqdn"
+      }
+    }
+    """

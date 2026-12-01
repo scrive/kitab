@@ -1,0 +1,17 @@
+variables {
+	var "guardtime-cidr" {
+		type "cidr"
+		optional #true
+		description "Guardtime load balancer range"
+	}
+
+	var "opensearch-fqdn" {
+		type "fqdn"
+		description "OpenSearch API"
+	}
+
+	var "opensearch-fqdn" {
+		type "fqdn"
+		description "OpenSearch API, declared again"
+	}
+}

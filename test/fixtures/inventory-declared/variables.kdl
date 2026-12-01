@@ -1,0 +1,22 @@
+variables {
+	var "db-cidr" {
+		type "cidr"
+		description "Database cluster"
+	}
+
+	var "cache-fqdn" {
+		type "fqdn"
+		description "Cache primary node"
+	}
+
+	var "tracing-fqdn" {
+		type "fqdn"
+		optional #true
+		description "Tracing ingestion"
+	}
+
+	var "unused-fqdn" {
+		type "fqdn"
+		description "Declared, but no definition file uses it"
+	}
+}
