@@ -74,6 +74,7 @@ library
     CLI.Types
     Driver.Cilium
     Driver.Colours
+    Driver.Declarations
     Driver.Environment
     Driver.GEXF
     Driver.Inventory
@@ -95,6 +96,7 @@ library
     Parser.V1.ServiceName
     Parser.V1.Types
     Parser.V1.Var
+    Parser.V1.VariableDeclaration
 
   build-depends:
     algebraic-graphs,
@@ -141,6 +143,7 @@ library kitab-core
     Core.Model.EntityName
     Core.Model.Inventory
     Core.Model.Inventory.Aggregated
+    Core.Model.Inventory.Check
     Core.Model.Inventory.Selector
     Core.Model.InventoryVariable
     Core.Model.PortNode
@@ -148,6 +151,9 @@ library kitab-core
     Core.Model.Service
     Core.Model.ServiceContext
     Core.Model.ServiceName
+    Core.Model.VariableDeclaration
+    Core.Model.VariableType
+    Core.Quote
     Core.Validation
     Core.Variable
 
@@ -156,8 +162,10 @@ library kitab-core
     base ^>=4.21,
     containers,
     deepseq,
+    iproute,
     kitab-prelude,
     prettyprinter,
+    text,
     validation-selective,
 
   hs-source-dirs:
@@ -291,7 +299,10 @@ test-suite kitab-test
   -- cabal-gild: discover test --exclude "test/Main.hs"
   other-modules:
     Test.CLI.DumpTests
+    Test.CLI.ErrorTests
+    Test.DeclarationCheckTests
     Test.Driver.CiliumTests
+    Test.Driver.DeclarationsTests
     Test.Driver.VariableTests
     Test.InventoryTests
     Test.ModelTests
@@ -300,6 +311,7 @@ test-suite kitab-test
     Test.Render.GEXFTests
     Test.Render.PumlTests
     Test.Utils
+    Test.VariableTypeTests
 
   build-depends:
     algebraic-graphs,
@@ -309,6 +321,7 @@ test-suite kitab-test
     effectful,
     effectful-core,
     filepath,
+    iproute,
     kdl-hs >=1.1,
     kitab,
     kitab-prelude,
@@ -322,6 +335,7 @@ test-suite kitab-test
     tasty,
     tasty-golden,
     tasty-hunit,
+    tasty-quickcheck,
     text,
     validation-selective,
 

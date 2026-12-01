@@ -2,22 +2,29 @@
 
 module Test.InventoryTests where
 
+import Data.Containers.ListUtils (nubOrd)
+import Data.List qualified as List
 import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
+import Data.Text qualified as T
+import Effectful.FileSystem (runFileSystem)
 import GHC.Stack
 import KDL qualified
+import System.FilePath qualified as FilePath
 import System.OsPath
 import System.OsPath qualified as OsPath
 import Test.Tasty
+import Test.Tasty.QuickCheck
 
-import CLI.Error (variableNotFound)
+import CLI.Error (ErrorCode (..), variableNotFound)
 import Core.Model.CIDRSet
 import Core.Model.Inventory
 import Core.Model.Inventory.Aggregated
 import Core.Model.Inventory.Selector
 import Core.Model.InventoryVariable
 import Core.Model.Service
+import Core.Quote (quote)
 import Core.Variable
 import Driver.Inventory
 import Driver.Variable
@@ -29,15 +36,11 @@ test :: TestTree
 test =
   testGroup
     "Inventory"
-    [ testThat
-        "Inventory merge"
-        testInventoryMerge
-    , testThat
-        "Empty selector matches only attribute-less inventories"
-        testEmptySelectorMatchesOnlyEmptyAttributes
-    , testThat
-        "Inventories not matching the selector are excluded"
-        testNonMatchingInventoryExcluded
+    [ testGroup
+        "Merge"
+        [ testProperty "A variable comes from the most specific matching inventory, else the first one" $
+            checkCoverage (forAll genMergeCase propMostSpecificWins)
+        ]
     , testThat
         "Collecting inventories from filesystem"
         testCollectingInventoriesFromFileSystem
@@ -51,7 +54,100 @@ test =
         , testThat "Absent services and cidr-sets are removed with the edges to them" testAbsentDeclarationsArePruned
         , testThat "An undeclared variable is still an error" testUndeclaredVariableStillFails
         ]
+    , testGroup
+        "Inventory files"
+        [ testThat "The walk skips variables.kdl at the root, and each file keeps its path" testWalkSkipsRootDeclarations
+        , testThat "The walk parses a variables.kdl in a subdirectory" testWalkParsesNestedVariablesKdl
+        , testThat "An inventory file keeps duplicate variables" testInventoryFileKeepsDuplicates
+        , testProperty "toInventory keeps the last value of each name" $
+            forAll genVarFile propLastValueWins
+        ]
+    , testGroup
+        "Leaves"
+        [ testThat "Leaves of the mono layout" testLeavesOfMonoLayout
+        , testProperty "The leaves keep the input order" $
+            forAll genAttributeFiles (\files -> leafInventories files `List.isSubsequenceOf` files)
+        , testProperty "The leaves are the files with a maximal attribute set" $
+            forAll genAttributeFiles propLeavesAreMaximal
+        , testProperty "There is a leaf when there is a file" $
+            forAll genAttributeFiles (\files -> not (null files) ==> not (null (leafInventories files)))
+        ]
     ]
+
+testLeavesOfMonoLayout :: TestEff Unit
+testLeavesOfMonoLayout = do
+  inventoryFiles <- getInventoryFiles declaredFixture
+  assertEqual
+    "cloud-a/inventory.kdl is not a leaf"
+    (map fixturePath ["cloud-a/dev.kdl", "cloud-a/prod.kdl", "cloud-b/prod.kdl"])
+    (map (.path) (leafInventories inventoryFiles))
+
+-- | Up to 6 files with random attributes. Duplicate attribute sets occur.
+genAttributeFiles :: Gen (List InventoryFile)
+genAttributeFiles = do
+  count <- choose (0, 6)
+  forM [1 .. count] $ \index -> do
+    attributes <- genAttributes
+    pure InventoryFile {path = display (index :: Int), attributes, varList = []}
+
+-- | The model: keep the distinct attribute sets, largest first, and drop
+-- each set that is a submap of a set kept before. A file is a leaf when its
+-- set is kept.
+propLeavesAreMaximal :: List InventoryFile -> Property
+propLeavesAreMaximal files =
+  let keep kept attributes
+        | any (attributes `Map.isSubmapOf`) kept = kept
+        | otherwise = attributes : kept
+      maximalSets =
+        files
+          & map (.attributes)
+          & nubOrd
+          & List.sortOn (\attributes -> Down (Map.size attributes))
+          & foldl' keep []
+  in leafInventories files === filter (\file -> file.attributes `elem` maximalSets) files
+
+declaredFixture :: OsPath
+declaredFixture = [osp|./test/fixtures/inventory-declared|]
+
+-- | The path of a file of the declared fixture, rendered as in the messages.
+fixturePath :: FilePath -> Text
+fixturePath name = quote (T.pack ("./test/fixtures/inventory-declared" FilePath.</> name))
+
+testWalkSkipsRootDeclarations :: TestEff Unit
+testWalkSkipsRootDeclarations = do
+  inventoryFiles <- getInventoryFiles declaredFixture
+  assertEqual
+    "The four inventory files, sorted, and not variables.kdl"
+    (map fixturePath ["cloud-a/dev.kdl", "cloud-a/inventory.kdl", "cloud-a/prod.kdl", "cloud-b/prod.kdl"])
+    (map (.path) inventoryFiles)
+
+testWalkParsesNestedVariablesKdl :: TestEff Unit
+testWalkParsesNestedVariablesKdl = do
+  fixture <- copyFixtureTree "./test/fixtures/inventory-declared"
+  let nested = ("cloud-a/variables.kdl", "variables {\n}\n")
+  result <- withTempTree (nested : fixture) $ \dir ->
+    runCapturingErrors (getInventoryFiles dir & runFileSystem)
+  assertErrorCodes [ErrorCode 234] result
+
+testInventoryFileKeepsDuplicates :: TestEff Unit
+testInventoryFileKeepsDuplicates = do
+  let content =
+        """
+        inventory cloud="a" {
+          var "x" {
+            value "first.example.com"
+          }
+          var "x" {
+            value "second.example.com"
+          }
+        }
+        """
+  inventoryFiles <- withTempTree [("a.kdl", content)] getInventoryFiles
+  inventoryFile <- assertJust "One inventory file" (listToMaybe inventoryFiles)
+  assertEqual
+    "Both variables are kept, in file order"
+    [Just "first.example.com", Just "second.example.com"]
+    (map (.value) inventoryFile.varList)
 
 -- | 'InventoryVariable' equality ignores values, so compare the values only
 inventoryValues :: AggregatedInventory -> Map VariableName (Maybe Text)
@@ -129,72 +225,6 @@ testUndeclaredVariableStillFails = do
     (NE.singleton (variableNotFound "guardtime-fqdn"))
     errors
 
-testInventoryMerge :: TestEff Unit
-testInventoryMerge = do
-  let baseOpenSearchFQDN =
-        InventoryVariable
-          { name = "opensearch-fqdn"
-          , value = Just "opensearch.aws.internal.network"
-          , description = Just "OpenSearch in use in our AWS environment"
-          }
-  let baseRedisFQDN =
-        InventoryVariable
-          { name = "redis-fqdn"
-          , value = Just "redis.aws.com"
-          , description = Nothing
-          }
-  let i1 =
-        Inventory
-          { attributes = Map.fromList [("cloud", "aws")]
-          , vars =
-              Map.fromList
-                [ ("opensearch-fqdn", baseOpenSearchFQDN)
-                , ("redis-fqdn", baseRedisFQDN)
-                ]
-          }
-  let overridenOpenSearchFQDN =
-        InventoryVariable
-          { name = "opensearch-fqdn"
-          , value = Just "opensearch.aws.2423423f.internal.network"
-          , description = Just "OpenSearch in use in our AWS environment for dev specifically"
-          }
-  let i2 =
-        Inventory
-          { attributes = Map.fromList [("cloud", "aws"), ("env", "dev")]
-          , vars = Map.fromList [("opensearch-fqdn", overridenOpenSearchFQDN)]
-          }
-  let expectedAggregatedInventory =
-        AggregatedInventory
-          { aggregatedAttributes = Map.fromList [("cloud", "aws"), ("env", "dev")]
-          , aggregatedVars = Map.fromList [("opensearch-fqdn", overridenOpenSearchFQDN), ("redis-fqdn", baseRedisFQDN)]
-          }
-  assertEqual
-    "Inventories are merged correctly"
-    expectedAggregatedInventory
-    (mergeInventories (Selector (Just "aws")) (Selector Nothing) (Selector (Just "dev")) [i1, i2])
-
-testEmptySelectorMatchesOnlyEmptyAttributes :: TestEff Unit
-testEmptySelectorMatchesOnlyEmptyAttributes = do
-  let scopedVar = InventoryVariable {name = "scoped", value = Just "aws-only", description = Nothing}
-  let baseVar = InventoryVariable {name = "base", value = Just "everywhere", description = Nothing}
-  let scoped = Inventory {attributes = Map.fromList [("cloud", "aws")], vars = Map.fromList [("scoped", scopedVar)]}
-  let base = Inventory {attributes = Map.empty, vars = Map.fromList [("base", baseVar)]}
-  assertEqual
-    "Only the attribute-less inventory survives an empty selector"
-    AggregatedInventory {aggregatedAttributes = Map.empty, aggregatedVars = Map.fromList [("base", baseVar)]}
-    (mergeInventories (Selector Nothing) (Selector Nothing) (Selector Nothing) [scoped, base])
-
-testNonMatchingInventoryExcluded :: TestEff Unit
-testNonMatchingInventoryExcluded = do
-  let awsVar = InventoryVariable {name = "v", value = Just "aws-value", description = Nothing}
-  let gcpVar = InventoryVariable {name = "v", value = Just "gcp-value", description = Nothing}
-  let aws = Inventory {attributes = Map.fromList [("cloud", "aws")], vars = Map.fromList [("v", awsVar)]}
-  let gcp = Inventory {attributes = Map.fromList [("cloud", "gcp")], vars = Map.fromList [("v", gcpVar)]}
-  assertEqual
-    "A gcp inventory is excluded when selecting aws"
-    AggregatedInventory {aggregatedAttributes = Map.fromList [("cloud", "aws")], aggregatedVars = Map.fromList [("v", awsVar)]}
-    (mergeInventories (Selector (Just "aws")) (Selector Nothing) (Selector Nothing) [aws, gcp])
-
 testCollectingInventoriesFromFileSystem :: TestEff Unit
 testCollectingInventoriesFromFileSystem = do
   inventories <-
@@ -249,3 +279,66 @@ testInventoryMergeFromFileSystem = do
     "Variable resolved through filesystem inventories"
     (Just (Right "aws-dev-value"))
     resolvedService.serviceInfo.serviceFqdn
+
+-- * Merge properties
+
+-- | The cloud, region and environment selectors.
+type Selectors = Tuple3 (Maybe Text) (Maybe Text) (Maybe Text)
+
+-- | Selectors, and up to 8 inventories with random attributes and variables.
+genMergeCase :: Gen (Tuple2 Selectors (List Inventory))
+genMergeCase = do
+  -- Selectors are mostly set, and there are many inventories, so that
+  -- several inventories match and ties on a name occur.
+  selectors <-
+    (,,)
+      <$> frequency [(1, pure Nothing), (4, elements [Just "a", Just "b"])]
+      <*> frequency [(1, pure Nothing), (2, pure (Just "r"))]
+      <*> frequency [(1, pure Nothing), (4, elements [Just "prod", Just "dev"])]
+  count <- choose (0, 8)
+  inventories <- vectorOf count (Inventory <$> genAttributes <*> (variablesByName <$> smallListOf genInventoryVariable))
+  pure (selectors, inventories)
+  where
+    variablesByName variables = Map.fromList (map (\variable -> (variable.name, variable)) variables)
+
+mergeWith :: Selectors -> List Inventory -> AggregatedInventory
+mergeWith (cloud, region, env) = mergeInventories (Selector cloud) (Selector region) (Selector env)
+
+selectorMap :: Selectors -> Map Text Text
+selectorMap (cloud, region, env) =
+  Map.fromList (catMaybes [("cloud",) <$> cloud, ("region",) <$> region, ("env",) <$> env])
+
+-- | 'InventoryVariable' equality compares the names only.
+valueAndDescription :: InventoryVariable -> Tuple2 (Maybe Text) (Maybe Text)
+valueAndDescription variable = (variable.value, variable.description)
+
+-- | The model: for each name, among the inventories that match the selector
+-- and have the name, take the one with the most attributes. On a tie, the
+-- first one in the input wins.
+propMostSpecificWins :: Tuple2 Selectors (List Inventory) -> Property
+propMostSpecificWins (selectors, inventories) =
+  let matching = filter (\inventory -> inventory.attributes `Map.isSubmapOf` selectorMap selectors) inventories
+      names = nubOrd (concatMap (Map.keys . (.vars)) matching)
+      winner name =
+        let candidates = filter (Map.member name . (.vars)) matching
+            mostAttributes = maximum (map (Map.size . (.attributes)) candidates)
+        in find (\inventory -> Map.size inventory.attributes == mostAttributes) candidates
+             >>= (Map.lookup name . (.vars))
+      expected = Map.fromList (mapMaybe (\name -> (name,) . valueAndDescription <$> winner name) names)
+      -- Two matching inventories with the most attributes both give the name.
+      isTie name =
+        let sizes = map (Map.size . (.attributes)) (filter (Map.member name . (.vars)) matching)
+        in length (filter (== maximum sizes) sizes) >= 2
+  in cover 5 (any isTie names) "a tie on a name" $
+       fmap valueAndDescription (mergeWith selectors inventories).aggregatedVars === expected
+
+genVarFile :: Gen InventoryFile
+genVarFile = InventoryFile "a.kdl" <$> genAttributes <*> smallListOf genInventoryVariable
+
+-- | The model: the last variable of each name in the file order.
+propLastValueWins :: InventoryFile -> Property
+propLastValueWins inventoryFile =
+  let lastOf name = List.find (\variable -> variable.name == name) (reverse inventoryFile.varList)
+      names = nubOrd (map (.name) inventoryFile.varList)
+      expected = Map.fromList (mapMaybe (\name -> (name,) . valueAndDescription <$> lastOf name) names)
+  in fmap valueAndDescription (toInventory inventoryFile).vars === expected

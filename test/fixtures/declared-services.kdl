@@ -1,0 +1,25 @@
+version 1
+
+context "k8s"
+
+service "app" {
+	in-context "k8s"
+
+	depends-on "cache" {
+		via "redis"
+	}
+
+	connect "db"
+}
+
+service "cache" {
+	fqdn (var)"cache-fqdn"
+	port 6379
+}
+
+cidr-set "db" {
+	cidr-rule {
+		cidr (var)"db-cidr"
+	}
+	port 5432
+}

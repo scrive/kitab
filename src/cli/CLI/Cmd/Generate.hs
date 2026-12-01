@@ -24,6 +24,7 @@ import Core.Model.Inventory.Aggregated
 import Core.Model.Inventory.Selector (Selector (..))
 import Driver.Cilium
 import Driver.Colours
+import Driver.Declarations (loadCheckedInventories)
 import Driver.Environment qualified as Driver
 import Driver.GEXF
 import Driver.Inventory
@@ -77,7 +78,7 @@ runGenerate options = do
   outputDirectory <- OsPath.decodeUtf options.outputDir
   FileSystem.createDirectoryIfMissing True outputDirectory
   allDeclarations <- partitionDeclarations <$> parseInputs options.inputs
-  inventories <- concat <$> traverse getInventories options.inventory
+  inventories <- concat <$> traverse (\dir -> loadCheckedInventories dir allDeclarations) options.inventory
   let aggregatedInventory =
         mergeInventories
           (Selector options.cloud)

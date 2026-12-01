@@ -7,18 +7,25 @@ module CLI.Error where
 
 import Data.List qualified as List
 import Data.List.NonEmpty (NonEmpty)
+import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Effectful (Eff, (:>))
 import Effectful.Error.Static (Error)
 import Effectful.Error.Static qualified as Error
+import GHC.IO.Encoding.Failure (CodingFailureMode (..))
+import GHC.IO.Encoding.UTF16 (mkUTF16le)
+import GHC.IO.Encoding.UTF8 (mkUTF8)
 import KDL (DecodeError, renderDecodeError)
 import System.OsPath
 import Validation (Validation (..))
 
 import Core.Model.ContextName
+import Core.Model.Inventory.Check (DeclarationError (..), UseSite (..))
 import Core.Model.InventoryVariable
 import Core.Model.Reference (Reference (..))
+import Core.Model.VariableType (builtinTypes)
+import Core.Quote (quote)
 import Core.Validation
 import Render.Cilium.Resolved (ResolutionError (..))
 import Render.Puml.C4Container.Types (InvalidPumlPropError (..), PumlError (..), UnknownPumlPropError (..))
@@ -39,6 +46,18 @@ data CLIErrorType
   | CiliumMissingEntity
   | PumlInvalidProp
   | PumlUnknownProp
+  | InventoryDirectoryMissing
+  | DeclarationsFileMissing
+  | DeclarationDuplicate
+  | DeclarationUnknownType
+  | InventoryUndeclaredVariable
+  | InventoryInvalidValue
+  | InventoryNullOnRequired
+  | InventoryMissingInLeaf
+  | ReferenceUndeclared
+  | ReferenceTypeMismatch
+  | InventoryDuplicateVariable
+  | InventorySameAttributes
   deriving stock (Eq, Show, Ord, Enum, Bounded)
 
 instance Display CLIErrorType where
@@ -57,6 +76,18 @@ instance Display CLIErrorType where
     CiliumMissingEntity -> "Cilium: missing entity"
     PumlInvalidProp -> "Puml: invalid prop value"
     PumlUnknownProp -> "Puml: unknown prop"
+    InventoryDirectoryMissing -> "Inventory: missing directory"
+    DeclarationsFileMissing -> "Declarations: missing variables.kdl"
+    DeclarationDuplicate -> "Declarations: duplicate variable"
+    DeclarationUnknownType -> "Declarations: unknown type"
+    InventoryUndeclaredVariable -> "Inventory: undeclared variable"
+    InventoryInvalidValue -> "Inventory: invalid value"
+    InventoryNullOnRequired -> "Inventory: #null on a required variable"
+    InventoryMissingInLeaf -> "Inventory: missing value"
+    ReferenceUndeclared -> "Reference: undeclared variable"
+    ReferenceTypeMismatch -> "Reference: type mismatch"
+    InventoryDuplicateVariable -> "Inventory: duplicate variable"
+    InventorySameAttributes -> "Inventory: same attributes"
 
 -- | Graph and Puml variants share a code per family. KITAB-310 is retired:
 -- it used to cover all Cilium errors.
@@ -76,6 +107,18 @@ errorCodeFromType = \case
   CiliumMissingEntity -> ErrorCode 396
   PumlInvalidProp -> ErrorCode 412
   PumlUnknownProp -> ErrorCode 412
+  InventoryDirectoryMissing -> ErrorCode 596
+  DeclarationsFileMissing -> ErrorCode 607
+  DeclarationDuplicate -> ErrorCode 618
+  DeclarationUnknownType -> ErrorCode 629
+  InventoryUndeclaredVariable -> ErrorCode 641
+  InventoryInvalidValue -> ErrorCode 652
+  InventoryNullOnRequired -> ErrorCode 664
+  InventoryMissingInLeaf -> ErrorCode 675
+  ReferenceUndeclared -> ErrorCode 683
+  ReferenceTypeMismatch -> ErrorCode 694
+  InventoryDuplicateVariable -> ErrorCode 705
+  InventorySameAttributes -> ErrorCode 716
 
 newtype ErrorCode = ErrorCode Word
   deriving newtype (Eq, Show, Ord)
@@ -112,7 +155,7 @@ mkError errorType errorMessage =
   CLIError {errorType, errorCode = errorCodeFromType errorType, errorMessage}
 
 noFileAtProvidedLocation :: OsPath -> CLIError
-noFileAtProvidedLocation path = fileNotFoundMessage (T.show path)
+noFileAtProvidedLocation path = fileNotFoundMessage (renderPath path)
 
 -- | Takes the rendered path, so the error catalogue can pass a placeholder.
 fileNotFoundMessage :: Text -> CLIError
@@ -121,7 +164,7 @@ fileNotFoundMessage path =
     "Could not find file at " <> path <> "."
 
 kdlParseError :: OsPath -> DecodeError -> CLIError
-kdlParseError path decodeError = parseErrorMessage (T.show path) (renderDecodeError decodeError)
+kdlParseError path decodeError = parseErrorMessage (renderPath path) (renderDecodeError decodeError)
 
 -- | Takes the rendered path and decode error, so the error catalogue can pass placeholders.
 parseErrorMessage :: Text -> Text -> CLIError
@@ -229,6 +272,166 @@ resolutionError = \case
     mkError CiliumMissingEntity $
       "Service " <> display source <> " accesses undeclared entity " <> display target <> "."
 
+-- | Takes the rendered path of the missing file.
+declarationsFileMissing :: Text -> CLIError
+declarationsFileMissing path =
+  mkError DeclarationsFileMissing $
+    "Could not find the variable declarations file "
+      <> path
+      <> ". An inventory directory given with -i must have a variables.kdl file at its root."
+
+-- | Takes the rendered path of the directory given with @-i@.
+inventoryDirectoryMissing :: Text -> CLIError
+inventoryDirectoryMissing path =
+  mkError InventoryDirectoryMissing $
+    "Could not find the inventory directory " <> path <> "."
+
+-- | Takes the rendered path of @variables.kdl@, for the errors about the
+-- declarations themselves.
+declarationError :: Text -> DeclarationError -> CLIError
+declarationError declarationsPath = \case
+  DuplicateDeclaration variable -> declarationDuplicate declarationsPath (display variable)
+  UnknownType variable typeName -> declarationUnknownType declarationsPath (display variable) (display typeName)
+  UndeclaredInInventory path variable -> inventoryUndeclaredVariable declarationsPath path (display variable)
+  InvalidValue path variable value typeName reason ->
+    inventoryInvalidValue path (display variable) value (display typeName) reason
+  NullOnRequired path variable -> inventoryNullOnRequired declarationsPath path (display variable)
+  DuplicateInInventory path variable -> inventoryDuplicateVariable path (display variable)
+  SameAttributes firstPath secondPath attributes ->
+    inventorySameAttributes firstPath secondPath (renderAttributes attributes)
+  MissingInLeaf path variable -> inventoryMissingInLeaf path (display variable)
+  UndeclaredReference usedIn variable -> referenceUndeclared declarationsPath (useSiteKind usedIn) (useSiteName usedIn) (display variable)
+  TypeMismatch usedIn variable expected declared ->
+    referenceTypeMismatch declarationsPath (useSiteKind usedIn) (useSiteName usedIn) (display variable) (display expected) (display declared)
+
+-- | Human-readable kind of a use site, to start a sentence.
+useSiteKind :: UseSite -> Text
+useSiteKind = \case
+  InService _ -> "Service"
+  InCidrSet _ -> "Cidr-set"
+
+useSiteName :: UseSite -> Text
+useSiteName = \case
+  InService name -> name
+  InCidrSet name -> name
+
+-- | Rendered as in an inventory file: @cloud="a" env="prod"@.
+renderAttributes :: Map Text Text -> Text
+renderAttributes attributes =
+  attributes
+    & Map.toList
+    & map (\(key, value) -> key <> "=" <> quote value)
+    & T.unwords
+
+-- | Arguments: path of @variables.kdl@, variable.
+declarationDuplicate :: Text -> Text -> CLIError
+declarationDuplicate path variable =
+  mkError DeclarationDuplicate $
+    "Variable " <> variable <> " is declared more than once in " <> path <> ". Keep only one declaration."
+
+-- | Arguments: path of @variables.kdl@, variable, type.
+declarationUnknownType :: Text -> Text -> Text -> CLIError
+declarationUnknownType path variable typeName =
+  mkError DeclarationUnknownType $
+    "Variable "
+      <> variable
+      <> " in "
+      <> path
+      <> " has the unknown type "
+      <> typeName
+      <> ". Known types are "
+      <> knownTypes
+      <> "."
+  where
+    knownTypes = T.intercalate ", " (map display (Map.keys builtinTypes))
+
+-- | Arguments: path of @variables.kdl@, path of the inventory, variable.
+inventoryUndeclaredVariable :: Text -> Text -> Text -> CLIError
+inventoryUndeclaredVariable declarationsPath path variable =
+  mkError InventoryUndeclaredVariable $
+    "Inventory " <> path <> " gives a value to variable " <> variable <> ", but " <> declarationsPath <> " does not declare it."
+
+-- | Arguments: path, variable, value, type, reason.
+inventoryInvalidValue :: Text -> Text -> Text -> Text -> Text -> CLIError
+inventoryInvalidValue path variable value typeName reason =
+  mkError InventoryInvalidValue $
+    "Inventory "
+      <> path
+      <> " gives variable "
+      <> variable
+      <> " the value "
+      <> quote value
+      <> ", which is not a valid "
+      <> typeName
+      <> ": "
+      <> reason
+      <> "."
+
+-- | Arguments: path of @variables.kdl@, path of the inventory, variable.
+inventoryNullOnRequired :: Text -> Text -> Text -> CLIError
+inventoryNullOnRequired declarationsPath path variable =
+  mkError InventoryNullOnRequired $
+    "Inventory "
+      <> path
+      <> " sets variable "
+      <> variable
+      <> " to #null, but "
+      <> declarationsPath
+      <> " does not declare it optional. Give a value, or declare the variable with optional #true."
+
+-- | Arguments: path of the leaf inventory, variable.
+inventoryMissingInLeaf :: Text -> Text -> CLIError
+inventoryMissingInLeaf path variable =
+  mkError InventoryMissingInLeaf $
+    "Inventory "
+      <> path
+      <> " and the inventories it extends give no value to variable "
+      <> variable
+      <> ". Give a value, or #null if the variable is optional."
+
+-- | Arguments: path of @variables.kdl@, kind of declaration (see
+-- 'useSiteKind'), name, variable.
+referenceUndeclared :: Text -> Text -> Text -> Text -> CLIError
+referenceUndeclared declarationsPath kind name variable =
+  mkError ReferenceUndeclared $
+    kind <> " " <> name <> " refers to variable " <> variable <> ", but " <> declarationsPath <> " does not declare it."
+
+-- | Arguments: path of @variables.kdl@, kind of declaration (see
+-- 'useSiteKind'), name, variable, expected type, declared type.
+referenceTypeMismatch :: Text -> Text -> Text -> Text -> Text -> Text -> CLIError
+referenceTypeMismatch declarationsPath kind name variable expected declared =
+  mkError ReferenceTypeMismatch $
+    kind
+      <> " "
+      <> name
+      <> " uses variable "
+      <> variable
+      <> " as "
+      <> expected
+      <> ", but "
+      <> declarationsPath
+      <> " declares it with type "
+      <> declared
+      <> "."
+
+-- | Arguments: path, variable.
+inventoryDuplicateVariable :: Text -> Text -> CLIError
+inventoryDuplicateVariable path variable =
+  mkError InventoryDuplicateVariable $
+    "Inventory " <> path <> " gives a value to variable " <> variable <> " more than once. Keep only one."
+
+-- | Arguments: first path, second path, rendered attributes.
+inventorySameAttributes :: Text -> Text -> Text -> CLIError
+inventorySameAttributes firstPath secondPath attributes =
+  mkError InventorySameAttributes $
+    "Inventories "
+      <> firstPath
+      <> " and "
+      <> secondPath
+      <> " have the same attributes ("
+      <> attributes
+      <> "). Merge them, or change the attributes of one of them."
+
 -- | One example error per 'CLIErrorType', built by the real message builders
 -- with placeholders in place of runtime values. The match is total, so a new
 -- error type without a catalogue row is caught by @-Wincomplete-patterns@.
@@ -258,10 +461,36 @@ catalogueEntry = \case
   PumlUnknownProp ->
     pumlValidationError $
       UnknownPumlProp UnknownPumlPropError {name = "<service>", propKey = "<prop>"}
+  InventoryDirectoryMissing -> inventoryDirectoryMissing pathPlaceholder
+  DeclarationsFileMissing -> declarationsFileMissing pathPlaceholder
+  DeclarationDuplicate -> declarationDuplicate declarationsPathPlaceholder "<variable>"
+  DeclarationUnknownType -> declarationUnknownType declarationsPathPlaceholder "<variable>" "<type>"
+  InventoryUndeclaredVariable -> inventoryUndeclaredVariable declarationsPathPlaceholder pathPlaceholder "<variable>"
+  InventoryInvalidValue -> inventoryInvalidValue pathPlaceholder "<variable>" "<value>" "<type>" "<reason>"
+  InventoryNullOnRequired -> inventoryNullOnRequired declarationsPathPlaceholder pathPlaceholder "<variable>"
+  InventoryMissingInLeaf -> inventoryMissingInLeaf pathPlaceholder "<variable>"
+  ReferenceUndeclared -> referenceUndeclared declarationsPathPlaceholder "<kind>" "<name>" "<variable>"
+  ReferenceTypeMismatch -> referenceTypeMismatch declarationsPathPlaceholder "<kind>" "<name>" "<variable>" "<expected type>" "<declared type>"
+  InventoryDuplicateVariable -> inventoryDuplicateVariable pathPlaceholder "<variable>"
+  InventorySameAttributes -> inventorySameAttributes pathPlaceholder pathPlaceholder "<attributes>"
 
--- | Rendered like the runtime 'OsPath' (with 'T.show'), so the quotes match what the CLI prints.
+-- | Rendered like the runtime paths (see 'renderPath'), so the quotes match what the CLI prints.
 pathPlaceholder :: Text
-pathPlaceholder = T.show ("<path>" :: Text)
+pathPlaceholder = quote "<path>"
+
+-- | A path for an error message, quoted and readable (see 'quote').
+-- The decoding is lenient: a byte that is not valid UTF-8 becomes U+FFFD,
+-- so that the rest of the path stays readable.
+renderPath :: OsPath -> Text
+renderPath path =
+  decodeWith (mkUTF8 TransliterateCodingFailure) (mkUTF16le TransliterateCodingFailure) path
+    & either (const "") T.pack
+    & quote
+
+-- | The path of @variables.kdl@, rendered like 'pathPlaceholder'. A separate
+-- name, because some messages give two paths.
+declarationsPathPlaceholder :: Text
+declarationsPathPlaceholder = quote "<variables.kdl path>"
 
 -- | Every error, sorted by code. Rows that share a code keep constructor order.
 errorCatalogue :: List CLIError

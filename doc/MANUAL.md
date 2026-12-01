@@ -228,9 +228,9 @@ The syntax is the same as the [`cidr`](#cidr) node of a `cidr-rule`: a literal v
 #### Example
 
 ```kdl
-service "guardtime" {
-  fqdn (var)"guardtime-fqdn"
-  cidr (var)"guardtime-cidr"
+service "gateway" {
+  fqdn (var)"gateway-fqdn"
+  cidr (var)"gateway-cidr"
   port 8080
   port 8081
 }
@@ -505,16 +505,82 @@ and attributes that will allow you to select the node: cloud, env, region.
 Inventories are combined by order of specificity. If you have two inventories, one with only a `cloud` property, and another with both `cloud` and `env`,
 then the second one, more specific, will overwrite the variables defined in the first one, but will leave the ones it does not replace.
 
+### Declarations file
+
+Each inventory directory must have a `variables.kdl` file at its root.
+This file declares each variable and its properties, and values are left to inventory files.
+
+The top-level node is `variables` and has a `var` node for each variable:
+
+```kdl
+variables {
+	var "gateway-cidr" {
+		description "Gateway load balancer range"
+		type "cidr"
+		optional #true
+	}
+
+	var "opensearch-fqdn" {
+		description "OpenSearch API"
+		type "fqdn"
+	}
+}
+```
+
+| Child         | Required | Value                                    |
+|---------------|----------|------------------------------------------|
+| `type`        | yes      | Name of a type: `fqdn` or `cidr`.        |
+| `description` | yes      | Text that tells what the variable is.    |
+| `optional`    | no       | `#true` or `#false`. Default: `#false`.  |
+
+
+### Descriptions
+
+A value in an inventory file can have its own `description`, as free form text.
+
+### Types
+
+Here are the predefined types:
+
+* `fqdn`: a DNS name. It has labels of ASCII letters, digits and `-`, divided by `.`.
+  A label cannot be empty, and cannot start or end with `-`.
+  A label has a maximum of 63 characters. The name has a maximum of 253 characters, plus one optional `.` at the end.
+* `cidr`: an IPv4 or IPv6 range in CIDR notation, for example `10.110.30.10/32`.
+  The address must be valid, and the prefix length must be in the range of the address family.
+  A value with no `/prefix` is an error. kitab keeps the value as written, also when host bits are set.
+
+The type of a variable must agree with the place where a definition file uses it.
+`fqdn (var)"x"` needs a variable of type `fqdn`.
+`cidr (var)"x"` needs a variable of type `cidr`, in a `service`, a `cidr-rule` and an `except`.
+
+### Optional variables
+
+Only an optional variable can have the value `#null` (see "Absent values").
+A value that is missing is not the same as `#null`.
+Each leaf inventory must give a value to each declared variable, also to the optional variables.
+
+A declared variable that no definition file uses is not an error.
+
 ### Example 1: FQDN
 
 ```kdl
-inventory cloud=aws region=eu-west-1 env=prod {
+// variables.kdl
+variables {
+	var "opensearch-fqdn" {
+		type "fqdn"
+		description "OpenSearch API"
+	}
+}
+
+// aws/prod.kdl
+inventory cloud=aws region="eu-west-1" env=prod {
 	var "opensearch-fqdn" {
 		value "opensearch.aws.internal.network"
 		description "OpenSearch instance in AWS"
 	}
 }
 
+// definitions.kdl
 service "opensearch" {
 	fqdn (var)opensearch-fqdn
 }
@@ -529,13 +595,23 @@ $ kitab -i ./inventory --cloud aws --region eu-west-1 --env prod
 ### Example 2: CIDR
 
 ```kdl
-inventory cloud=aws region=eu-west-1 env=prod {
+// variables.kdl
+variables {
+	var "mysql-cluster-cidr" {
+		type "cidr"
+		description "MySQL cluster"
+	}
+}
+
+// aws/prod.kdl
+inventory cloud=aws region="eu-west-1" env=prod {
 	var "mysql-cluster-cidr" {
 		value "10.147.128.0/24"
 		description "MySQL cluster"
 	}
 }
 
+// definitions.kdl
 cidr-set "mysql" {
 	cidr-rule {
 		cidr (var)mysql-cluster-cidr
@@ -557,9 +633,8 @@ When using the Cilium renderer, this gives us:
 
 ### Absent values
 
-A variable can have the value `#null`. This means that the thing it describes does not exist in the selected cloud, region or environment.
-A variable that is not declared in any selected inventory is still an error (KITAB-523).
-A more specific inventory can replace an absent value with a real value, and the reverse.
+A variable declared as optional can have the value `#null`, meaning that the
+thing it describes does not exist in the selected cloud, region or environment.
 
 When a variable is absent:
 
@@ -570,6 +645,16 @@ When a variable is absent:
 * Each removal is printed as a warning, unless `--quiet` is given.
 
 ```kdl
+// variables.kdl
+variables {
+	var "tracing-ingest-fqdn" {
+		type "fqdn"
+		optional #true
+		description "Tracing ingest"
+	}
+}
+
+// on-premises/prod.kdl
 inventory cloud=on-premises env=prod {
 	var "tracing-ingest-fqdn" {
 		value #null
@@ -605,6 +690,18 @@ The words in angle brackets are replaced by the real values at runtime.
 | KITAB-412 | &lt;service&gt; has unknown value for &lt;prop&gt;: &lt;value&gt;. Supported values are &lt;supported values&gt; |
 | KITAB-412 | &lt;service&gt; has unknown puml prop: &lt;prop&gt;. Known props are puml:type |
 | KITAB-523 | Could not find a definition for &lt;variable&gt; in provided inventories. |
+| KITAB-596 | Could not find the inventory directory "&lt;path&gt;". |
+| KITAB-607 | Could not find the variable declarations file "&lt;path&gt;". An inventory directory given with -i must have a variables.kdl file at its root. |
+| KITAB-618 | Variable &lt;variable&gt; is declared more than once in "&lt;variables.kdl path&gt;". Keep only one declaration. |
+| KITAB-629 | Variable &lt;variable&gt; in "&lt;variables.kdl path&gt;" has the unknown type &lt;type&gt;. Known types are cidr, fqdn. |
+| KITAB-641 | Inventory "&lt;path&gt;" gives a value to variable &lt;variable&gt;, but "&lt;variables.kdl path&gt;" does not declare it. |
+| KITAB-652 | Inventory "&lt;path&gt;" gives variable &lt;variable&gt; the value "&lt;value&gt;", which is not a valid &lt;type&gt;: &lt;reason&gt;. |
+| KITAB-664 | Inventory "&lt;path&gt;" sets variable &lt;variable&gt; to #null, but "&lt;variables.kdl path&gt;" does not declare it optional. Give a value, or declare the variable with optional #true. |
+| KITAB-675 | Inventory "&lt;path&gt;" and the inventories it extends give no value to variable &lt;variable&gt;. Give a value, or #null if the variable is optional. |
+| KITAB-683 | &lt;kind&gt; &lt;name&gt; refers to variable &lt;variable&gt;, but "&lt;variables.kdl path&gt;" does not declare it. |
+| KITAB-694 | &lt;kind&gt; &lt;name&gt; uses variable &lt;variable&gt; as &lt;expected type&gt;, but "&lt;variables.kdl path&gt;" declares it with type &lt;declared type&gt;. |
+| KITAB-705 | Inventory "&lt;path&gt;" gives a value to variable &lt;variable&gt; more than once. Keep only one. |
+| KITAB-716 | Inventories "&lt;path&gt;" and "&lt;path&gt;" have the same attributes (&lt;attributes&gt;). Merge them, or change the attributes of one of them. |
 <!-- /scripths:mime -->
 
 ## BUGS
